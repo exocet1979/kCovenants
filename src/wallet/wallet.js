@@ -161,6 +161,40 @@ export async function withReceiveKey(password, { index = 0, networkId, expectedA
   }
 }
 
+/**
+ * Comme withReceiveKey, pour plusieurs adresses du compte (réception et rendu de monnaie).
+ * `entries` : [{ branch: 'receive'|'change', index, address }]. Chaque clé dérivée est vérifiée
+ * contre son adresse attendue. Toutes les clés sont libérées dès que `fn` se termine.
+ */
+export async function withKeys(password, { networkId, entries }, fn) {
+  const w = readRaw();
+  if (!w) throw new Error('Aucun wallet sur cet appareil.');
+  if (!entries.length) throw new Error('Aucune adresse à signer.');
+  const phrase = await decryptSecret(w.vault, password); // lève WrongPasswordError
+  const { Mnemonic, XPrv, PrivateKeyGenerator } = await loadKaspa();
+  const m = new Mnemonic(phrase);
+  let xprv;
+  let gen;
+  const keys = [];
+  try {
+    xprv = new XPrv(m.toSeed());
+    gen = new PrivateKeyGenerator(xprv, false, ACCOUNT_INDEX);
+    for (const e of entries) {
+      const key = e.branch === 'change' ? gen.changeKey(e.index) : gen.receiveKey(e.index);
+      keys.push(key);
+      if (key.toAddress(networkId).toString() !== e.address) {
+        throw new Error('Une clé dérivée ne correspond pas à son adresse. Opération annulée.');
+      }
+    }
+    return await fn(keys);
+  } finally {
+    keys.forEach((k) => k.free());
+    gen?.free();
+    xprv?.free();
+    m.free();
+  }
+}
+
 export function loadWallet() {
   const w = readRaw();
   return w ? publicView(w) : null;

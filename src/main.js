@@ -8,7 +8,9 @@ import { createReceiveScreen } from './ui/receive.js';
 import { createMenu } from './ui/menu.js';
 import { createSendScreen } from './ui/send.js';
 import { loadSettings, saveSettings } from './settings.js';
-import { loadWallet, deleteWallet, receiveAddress } from './wallet/wallet.js';
+import { loadWallet, deleteWallet } from './wallet/wallet.js';
+import { AddressBook, clearAddressBook } from './wallet/addresses.js';
+import { createAddressesScreen } from './ui/addresses.js';
 import { BalanceTracker } from './wallet/balance.js';
 import { HistoryService } from './history/history.js';
 import { recordSend } from './history/local.js';
@@ -23,7 +25,9 @@ const balance = new BalanceTracker(connection);
 const history = new HistoryService();
 
 let wallet = loadWallet();
-let address = null;
+let address = null;   // adresse de réception n° 0 : identifiant stable du wallet
+let book = null;      // carnet d'adresses HD du wallet sur le réseau courant
+let discovered = null; // carnet pour lequel la découverte a déjà été faite sur cette session
 
 const shell = renderShell(app, {
   onOpenMenu: () => menu.open(),
@@ -31,11 +35,12 @@ const shell = renderShell(app, {
   onConnect: () => connect(),
   onCreateWallet: () => walletFlow.open(),
   onImportWallet: () => importFlow.open(),
-  onReceive: () => { if (wallet && address) receive.open({ address, networkId: settings.networkId }); },
+  onReceive: () => { if (book) receive.open({ entry: book.currentReceive, networkId: settings.networkId }); },
+  onOpenAddresses: () => { if (book) addressesScreen.open({ book, balance, networkId: settings.networkId }); },
   onSend: () => {
-    if (!wallet || !address) return;
+    if (!book) return;
     if (!connection.isReady) { nodeScreen.open(); return; }
-    sendScreen.open({ from: address, networkId: settings.networkId, balance: balance.state.sompi });
+    sendScreen.open({ book, networkId: settings.networkId, balance: balance.state.sompi });
   },
   onRefreshBalance: () => balance.refresh(),
 });
@@ -67,14 +72,21 @@ const importFlow = createImportFlow(document.body, {
   onImported: (w) => { wallet = w; refreshWallet(); },
 });
 
-const receive = createReceiveScreen(document.body);
+const newAddress = () => book.newReceiveAddress();
+const receive = createReceiveScreen(document.body, { onNewAddress: newAddress });
+const addressesScreen = createAddressesScreen(document.body, {
+  onNewAddress: newAddress,
+  onDiscover: () => discover(),
+});
 
 const sendScreen = createSendScreen(document.body, {
   connection,
-  onSent: (res, plan) => {
+  onSent: async (res, plan) => {
     if (res.finalTxId) {
-      recordSend({ networkId: plan.networkId, from: plan.from, to: plan.to, amount: plan.received, fee: plan.fees, txid: res.finalTxId });
+      recordSend({ networkId: plan.networkId, from: address, to: plan.to, amount: plan.received, fee: plan.fees, txid: res.finalTxId });
     }
+    // L'adresse de rendu a reçu des fonds : la suivante sera utilisée au prochain envoi.
+    if (res.usedChange && book && plan.change.address === book.changeAddress.address) await book.commitChange();
     balance.refresh();
     history.refresh();
     history.refreshSoon(4000);
@@ -83,7 +95,7 @@ const sendScreen = createSendScreen(document.body, {
 
 const menu = createMenu(document.body, {
   onOpenNode: () => nodeScreen.open(),
-  onDeleteWallet: () => { deleteWallet(); wallet = null; refreshWallet(); },
+  onDeleteWallet: () => { if (wallet) clearAddressBook(wallet); deleteWallet(); wallet = null; refreshWallet(); },
   onToggleIndexer: (enabled) => {
     settings.historyIndexer = enabled;
     saveSettings(settings);
@@ -93,16 +105,50 @@ const menu = createMenu(document.body, {
 });
 
 async function refreshWallet() {
-  address = wallet ? await receiveAddress(wallet, settings.networkId, 0) : null;
+  book = wallet ? await new AddressBook(wallet, settings.networkId).init() : null;
+  address = book ? book.cache.receive[0] : null;
+  if (book) book.addEventListener('change', onBookChange);
   shell.setWallet(wallet, address);
   menu.setWallet(wallet);
+  await onBookChange();
+  if (connection.isReady) discover();
+}
+
+async function onBookChange() {
   configureHistory();
-  await balance.setAddress(address);
+  updateAddressSummary();
+  addressesScreen.refresh();
+  await balance.setAddresses(book ? book.trackedAddresses() : []);
 }
 
 function configureHistory() {
-  history.configure({ networkId: settings.networkId, address, useIndexer: settings.historyIndexer });
+  history.configure({
+    networkId: settings.networkId,
+    walletKey: address,
+    addresses: book ? book.trackedAddresses() : [],
+    useIndexer: settings.historyIndexer,
+  });
 }
+
+function updateAddressSummary() {
+  if (!book) return;
+  const n = book.tracked().length;
+  const funded = balance.fundedAddresses().length;
+  shell.setAddressSummary(book.discovering
+    ? 'Recherche des adresses utilisées…'
+    : `${n} adresse${n > 1 ? 's' : ''} suivie${n > 1 ? 's' : ''} · ${funded} avec des fonds · réception n° ${book.currentReceive.index}`);
+}
+
+/** Recherche des adresses utilisées (une fois par wallet et par session, ou à la demande). */
+async function discover() {
+  if (!book || !connection.isReady) throw new Error('Aucun nœud connecté.');
+  const b = book;
+  discovered = b;
+  return b.discover({ rpc: connection.rpc, useIndexer: settings.historyIndexer });
+}
+connection.addEventListener('ready', () => {
+  if (book && discovered !== book) discover().catch(() => {});
+});
 
 const historyView = mountHistory({
   listEl: document.getElementById('tx-list'),
@@ -117,6 +163,10 @@ history.addEventListener('change', (e) => historyView.update(e.detail, { hasWall
 // Le solde a changé (réception, confirmation d'un envoi) : l'historique est relu quand l'indexeur l'a vu.
 let lastSompi = null;
 balance.addEventListener('change', (e) => {
+  // Des fonds sur une adresse plus récente que la dernière connue (ex. adresse de réception neuve) : on la note.
+  if (book && e.detail.status === 'ok') book.markUsed(balance.fundedAddresses());
+  updateAddressSummary();
+  addressesScreen.refresh();
   const s = e.detail.sompi;
   if (s != null && lastSompi != null && s !== lastSompi) history.refreshSoon();
   if (s != null) lastSompi = s;
@@ -144,4 +194,4 @@ refreshWallet();
 if (settings.autoConnect) connect();
 
 // Pour le débogage en console uniquement (aucune donnée sensible exposée ici).
-if (import.meta.env.DEV) window.__kc = { connection, balance, history, importFlow, Status };
+if (import.meta.env.DEV) window.__kc = { connection, balance, history, importFlow, Status, get book() { return book; } };

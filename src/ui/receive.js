@@ -1,7 +1,7 @@
-// Écran « Recevoir » : affiche l'adresse de réception (publique) du compte.
+// Écran « Recevoir » : affiche l'adresse de réception (publique) courante et permet d'en générer une nouvelle.
 import { escapeHtml } from './status.js';
 
-export function createReceiveScreen(root) {
+export function createReceiveScreen(root, { onNewAddress }) {
   const el = document.createElement('div');
   el.className = 'sheet';
   el.hidden = true;
@@ -20,6 +20,10 @@ export function createReceiveScreen(root) {
         <p class="muted" data-net></p>
         <div class="address mono" data-address></div>
         <button class="btn btn-primary btn-block" data-copy>Copier l’adresse</button>
+        <button class="btn btn-ghost btn-block" data-new>Nouvelle adresse</button>
+        <small class="field-error" data-new-err hidden></small>
+        <p class="hint">Toutes les adresses du wallet restent valides et comptent dans le solde. Une adresse neuve par paiement
+          évite de relier vos transactions entre elles.</p>
         <p class="hint" data-warn></p>
       </section>
     </div>
@@ -27,6 +31,7 @@ export function createReceiveScreen(root) {
   root.appendChild(el);
   const $ = (s) => el.querySelector(s);
   let address = '';
+  let networkId = '';
 
   const close = () => { el.hidden = true; };
   $('[data-close]').addEventListener('click', close);
@@ -41,13 +46,30 @@ export function createReceiveScreen(root) {
     }
     setTimeout(() => { btn.textContent = 'Copier l’adresse'; }, 2000);
   });
+  $('[data-new]').addEventListener('click', async () => {
+    const err = $('[data-new-err]');
+    err.hidden = true;
+    try {
+      const e = await onNewAddress();
+      show(e);
+    } catch (ex) {
+      err.hidden = false;
+      err.textContent = ex?.message || String(ex);
+    }
+  });
+
+  function show(entry) {
+    address = entry.address;
+    $('[data-net]').textContent = `Adresse de réception n° ${entry.index} · ${networkId}`;
+    $('[data-address]').innerHTML = escapeHtml(address);
+  }
 
   return {
-    open({ address: a, networkId }) {
-      address = a;
-      $('[data-net]').textContent = `Adresse de réception n° 0 · ${networkId}`;
-      $('[data-address]').innerHTML = escapeHtml(a);
-      $('[data-warn]').textContent = networkId.startsWith('testnet')
+    open({ entry, networkId: net }) {
+      networkId = net;
+      show(entry);
+      $('[data-new-err]').hidden = true;
+      $('[data-warn]').textContent = net.startsWith('testnet')
         ? 'Réseau de test : n’envoyez que des KAS de test (TKAS) à cette adresse.'
         : 'Vérifiez toujours l’adresse complète avant de la communiquer.';
       el.hidden = false;

@@ -337,3 +337,11 @@ a.btn { display: block; text-align: center; text-decoration: none; }
 .btn-row.between { justify-content: space-between; margin-bottom: 12px; }
 .scan { margin-top: 12px; font-size: 13px; }
 .scan .summary { margin-bottom: 10px; }
+
+/* Adresses */
+.addr-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border, rgba(255,255,255,0.06)); }
+.addr-row:last-child { border-bottom: 0; }
+.addr-main { min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+.addr-main .pill { margin-left: 4px; }
+.addr-side { display: flex; align-items: center; gap: 8px; font-size: 13px; white-space: nowrap; }
+.pill-muted { background: rgba(255, 255, 255, 0.08); color: var(--muted); }

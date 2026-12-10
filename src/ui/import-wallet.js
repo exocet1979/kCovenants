@@ -211,12 +211,11 @@ export function createImportFlow(root, { connection, getNetworkId, onImported })
       }
       box.innerHTML = `
         <dl class="summary">
-          <dt>Solde de l’adresse n° 0</dt><dd><strong>${formatKas(main)} ${unit}</strong></dd>
-          <dt>Autres adresses analysées</dt><dd>${all.length - 1}</dd>
+          <dt>Solde trouvé</dt><dd><strong>${formatKas(main + others)} ${unit}</strong></dd>
+          <dt>Adresses avec des fonds</dt><dd>${othersCount + (main > 0n ? 1 : 0)} sur ${all.length} analysées</dd>
         </dl>
-        ${others > 0n ? `<div class="inline-warn">${formatKas(others)} ${unit} se trouvent sur ${othersCount} autre(s) adresse(s) de ce wallet.
-          kCovenants ne gère pour l’instant que l’adresse n° 0 : ces fonds ne seront ni affichés ni dépensables ici
-          (ils restent intacts et accessibles depuis votre autre wallet).</div>` : ''}
+        ${others > 0n ? `<p class="hint">Les fonds répartis sur plusieurs adresses sont tous pris en compte : après l’import, kCovenants
+          recherche automatiquement les adresses utilisées de ce wallet (connexion au nœud requise).</p>` : ''}
         ${main === 0n && others === 0n ? '<p class="hint">Aucun fonds trouvé sur ces adresses. Si vous attendiez un solde, vérifiez la phrase et le réseau sélectionné.</p>' : ''}
       `;
     } catch (ex) {

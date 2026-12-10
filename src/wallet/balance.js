@@ -1,8 +1,8 @@
-// Suivi du solde d'une adresse via le nœud connecté.
+// Suivi du solde total d'un ensemble d'adresses (wallet HD) via le nœud connecté.
 //
-// - Lecture : getBalanceByAddress (nécessite un nœud avec index UTXO, `--utxoindex`).
-// - Mise à jour en direct : subscribeUtxosChanged([adresse]) ; à chaque notification, le solde est relu
-//   (on ne recalcule pas le solde à partir des deltas, la source de vérité reste le nœud).
+// - Lecture : getBalancesByAddresses (nécessite un nœud avec index UTXO, `--utxoindex`).
+// - Mise à jour en direct : subscribeUtxosChanged(adresses) ; à chaque notification, les soldes sont relus
+//   (on ne recalcule pas à partir des deltas, la source de vérité reste le nœud).
 // - Les abonnements sont refaits à chaque connexion vérifiée (événement `ready`).
 
 import { Status } from '../node/connection.js';
@@ -22,19 +22,19 @@ export class BalanceTracker extends EventTarget {
   constructor(connection) {
     super();
     this.connection = connection;
-    this.address = null;
-    this.subscribed = null; // adresse abonnée sur la connexion courante
-    this.state = { status: BalanceStatus.NONE };
+    this.addresses = [];
+    this.subscribed = new Set(); // adresses abonnées sur la connexion courante
+    this.state = { status: BalanceStatus.NONE, byAddress: new Map() };
     this._seq = 0;
     this._timer = null;
 
     connection.addEventListener('ready', () => {
-      this.subscribed = null; // nouvelle connexion : les anciens abonnements n'existent plus
+      this.subscribed = new Set(); // nouvelle connexion : les anciens abonnements n'existent plus
       this.refresh();
     });
     connection.addEventListener('change', (e) => {
       const s = e.detail.status;
-      if (this.address && ![Status.CONNECTED, Status.UNSYNCED].includes(s) && this.state.status !== BalanceStatus.OFFLINE) {
+      if (this.addresses.length && ![Status.CONNECTED, Status.UNSYNCED].includes(s) && this.state.status !== BalanceStatus.OFFLINE) {
         // Le dernier solde connu reste affiché, marqué comme non à jour.
         this._set({ status: BalanceStatus.OFFLINE });
       }
@@ -50,22 +50,28 @@ export class BalanceTracker extends EventTarget {
     this.dispatchEvent(new CustomEvent('change', { detail: this.state }));
   }
 
-  /** Change l'adresse suivie (null = aucune). */
-  async setAddress(address) {
-    if (address === this.address) return;
-    const previous = this.subscribed;
-    this.address = address;
-    this._set({ status: address ? BalanceStatus.OFFLINE : BalanceStatus.NONE, address, sompi: null, updatedAt: null, error: null });
-    if (previous && this.connection.isReady) {
-      try { await this.connection.rpc.unsubscribeUtxosChanged([previous]); } catch { /* best effort */ }
+  /** Change l'ensemble des adresses suivies ([] = aucune). Le dernier solde connu est conservé si la liste s'étend. */
+  async setAddresses(addresses) {
+    const next = [...new Set(addresses)];
+    const same = next.length === this.addresses.length && next.every((a, i) => a === this.addresses[i]);
+    if (same) return;
+    const removed = [...this.subscribed].filter((a) => !next.includes(a));
+    const wasEmpty = this.addresses.length === 0;
+    const reset = next.length === 0 || !this.addresses.some((a) => next.includes(a));
+    this.addresses = next;
+    if (reset) {
+      this._set({ status: next.length ? BalanceStatus.OFFLINE : BalanceStatus.NONE, sompi: null, byAddress: new Map(), updatedAt: null, error: null });
     }
-    this.subscribed = null;
-    await this.refresh();
+    if (removed.length && this.connection.isReady) {
+      try { await this.connection.rpc.unsubscribeUtxosChanged(removed); } catch { /* best effort */ }
+      removed.forEach((a) => this.subscribed.delete(a));
+    }
+    if (next.length || !wasEmpty) await this.refresh();
   }
 
   async refresh() {
-    const address = this.address;
-    if (!address) return;
+    const addresses = this.addresses;
+    if (!addresses.length) return;
     const conn = this.connection;
     if (!conn.isReady) {
       this._set({ status: BalanceStatus.OFFLINE });
@@ -80,23 +86,37 @@ export class BalanceTracker extends EventTarget {
     if (this.state.sompi == null) this._set({ status: BalanceStatus.LOADING });
     try {
       const rpc = conn.rpc;
-      if (this.subscribed !== address) {
-        await rpc.subscribeUtxosChanged([address]);
-        this.subscribed = address;
+      const toSubscribe = addresses.filter((a) => !this.subscribed.has(a));
+      if (toSubscribe.length) {
+        await rpc.subscribeUtxosChanged(toSubscribe);
+        toSubscribe.forEach((a) => this.subscribed.add(a));
       }
-      const { balance } = await rpc.getBalanceByAddress({ address });
-      if (seq !== this._seq || address !== this.address) return;
+      const { entries } = await rpc.getBalancesByAddresses({ addresses });
+      if (seq !== this._seq || addresses !== this.addresses) return;
+      const byAddress = new Map();
+      let total = 0n;
+      for (const e of entries) {
+        const b = BigInt(e.balance ?? 0n);
+        byAddress.set(e.address?.toString?.() ?? String(e.address), b);
+        total += b;
+      }
       this._set({
         status: BalanceStatus.OK,
-        sompi: BigInt(balance),
+        sompi: total,
+        byAddress,
         updatedAt: new Date(),
         partial: conn.state.status === Status.UNSYNCED,
         error: null,
       });
     } catch (err) {
-      if (seq !== this._seq || address !== this.address) return;
+      if (seq !== this._seq || addresses !== this.addresses) return;
       this._set({ status: BalanceStatus.ERROR, error: err?.message || String(err) });
     }
+  }
+
+  /** Adresses suivies ayant actuellement des fonds. */
+  fundedAddresses() {
+    return [...(this.state.byAddress ?? new Map())].filter(([, b]) => b > 0n).map(([a]) => a);
   }
 }
 

@@ -41,15 +41,24 @@ Un wallet se supprime depuis le menu ; il faut taper « SUPPRIMER » pour confir
 Bouton « Importer » de l'accueil (`src/ui/import-wallet.js`) :
 1. avertissements (appareil de confiance, hameçonnage) ;
 2. saisie de 12 ou 24 mots, masqués par défaut. On peut coller la phrase entière dans la première case : elle est répartie automatiquement et le nombre de mots est détecté. La phrase est validée par le SDK (orthographe et somme de contrôle BIP39) ;
-3. aperçu : adresse n° 0 et soldes lus sur le nœud pour 20 adresses de réception et 20 de rendu. Si des fonds se trouvent ailleurs qu'à l'adresse n° 0, un avertissement le signale, car l'app ne gère encore que cette adresse ;
+3. aperçu : adresse n° 0 et soldes lus sur le nœud pour 20 adresses de réception et 20 de rendu. Le solde affiché est le total trouvé, toutes adresses confondues ;
 4. mot de passe (étape commune avec la création : `src/ui/password-step.js`) ;
 5. confirmation explicite, puis chiffrement (même coffre que la création, `origin: 'imported'`).
 
 Après création ou import, l'app demande au navigateur un stockage persistant (`navigator.storage.persist()`). Le stockage local d'un navigateur peut quand même être effacé : **la phrase papier reste la seule sauvegarde fiable.**
 
+## Adresses (wallet HD multi-adresses)
+
+Le wallet suit le standard BIP44 : adresses de réception `m/44'/111111'/0'/0/i` et adresses de rendu de monnaie `m/44'/111111'/0'/1/i` (`src/wallet/addresses.js`, `src/ui/addresses.js`).
+
+- **Découverte** : à la connexion, l'app cherche les adresses déjà utilisées. Elle avance jusqu'à trouver 20 adresses consécutives sans fonds (lus sur le nœud) ni historique (lu sur l'indexeur, si celui-ci est activé). On peut relancer la recherche depuis l'écran Adresses.
+- **Recevoir** : le bouton « Nouvelle adresse » génère l'adresse de réception suivante. Au plus 20 adresses inutilisées d'affilée, pour qu'une restauration ailleurs les retrouve toutes.
+- **Écran Adresses** : liste des adresses suivies, avec le solde de chacune, la réception actuelle et le prochain rendu.
+- Seules des données publiques sont manipulées : les adresses sont dérivées de la clé publique du compte. Les index sont enregistrés localement (`kc.addrbook.v1`).
+
 ## Solde
 
-Le solde affiché est celui de l'adresse de réception n° 0 (`src/wallet/balance.js`) :
+Le solde affiché est le total de toutes les adresses suivies du wallet (`src/wallet/balance.js`) :
 - il est lu avec `getBalanceByAddress`, ce qui demande un nœud avec index UTXO ;
 - il se met à jour en direct grâce à `subscribeUtxosChanged` : à chaque notification, le solde est relu sur le nœud ;
 - les abonnements sont refaits à chaque reconnexion ;
@@ -58,10 +67,10 @@ Le solde affiché est celui de l'adresse de réception n° 0 (`src/wallet/balanc
 
 ## Envoi
 
-L'envoi part de l'adresse n° 0, et la monnaie revient sur cette même adresse (`src/wallet/send.js`, `src/ui/send.js`).
+L'envoi peut utiliser les fonds de toutes les adresses du wallet. La monnaie revient sur une adresse de rendu dédiée, qui n'est jamais réutilisée après un envoi (`src/wallet/send.js`, `src/ui/send.js`). Un envoi vers l'adresse de rendu réservée est refusé.
 1. **Saisie** : adresse (le préfixe doit correspondre au réseau), montant (8 décimales max) ou « Max », palier de frais tiré de `getFeeEstimate`.
 2. **Récapitulatif** : les transactions sont construites sans signature par le `Generator` du SDK. Le récapitulatif est calculé à partir de leurs **sorties réelles** : chaque sortie doit aller au destinataire ou à notre adresse, sinon l'envoi est bloqué. En « Max », les frais sont déduits du montant reçu.
-3. **Mot de passe → signature → diffusion** : les transactions sont reconstruites à partir des UTXO actuels. Si le montant reçu diffère ou si les frais augmentent, rien n'est signé et le récapitulatif doit être revu. Le mot de passe déchiffre la phrase, puis la clé de l'adresse n° 0 est dérivée. L'app vérifie que cette clé correspond bien à l'adresse avant de signer. La clé est libérée juste après la signature.
+3. **Mot de passe → signature → diffusion** : les transactions sont reconstruites à partir des UTXO actuels. Si le montant reçu diffère ou si les frais augmentent, rien n'est signé et le récapitulatif doit être revu. Le mot de passe déchiffre la phrase, puis la clé de chaque adresse dont des fonds sont dépensés est dérivée. L'app vérifie que chaque clé correspond bien à son adresse avant de signer. Les clés sont libérées juste après la signature.
 
 Note CSP : le SDK évalue un polyfill `requestAnimationFrame` avec `new Function`. Plutôt que d'autoriser `unsafe-eval`, `src/node/kaspa.js` remplace **uniquement ce texte exact** par une fonction équivalente. Toute autre évaluation reste bloquée.
 

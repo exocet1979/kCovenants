@@ -1,4 +1,6 @@
-// Envoi de KAS / TKAS depuis l'adresse de réception n° 0, avec le Generator officiel du SDK.
+// Envoi de KAS / TKAS depuis toutes les adresses du wallet HD, avec le Generator officiel du SDK.
+// Les UTXO de toutes les adresses suivies sont utilisables ; le rendu de monnaie va sur une adresse
+// de rendu dédiée (m/44'/111111'/0'/1/i), jamais réutilisée après un envoi.
 //
 // Déroulé en deux temps :
 //   1. prepareSend()  : vérifie la saisie, lit les UTXO, estime les frais. Aucun secret n'est utilisé.
@@ -8,7 +10,7 @@
 // l'utilisateur doit revoir le récapitulatif.
 
 import { loadKaspa } from '../node/kaspa.js';
-import { withReceiveKey } from './wallet.js';
+import { withKeys } from './wallet.js';
 import { SOMPI_PER_KAS } from './balance.js';
 
 export class SendError extends Error {
@@ -62,8 +64,8 @@ export async function getFeeTiers(rpc) {
     .filter((t, i, arr) => arr.findIndex((x) => x.feeRate === t.feeRate) === i);
 }
 
-async function fetchEntries(rpc, from) {
-  const { entries } = await rpc.getUtxosByAddresses([from]);
+async function fetchEntries(rpc, sources) {
+  const { entries } = await rpc.getUtxosByAddresses(sources);
   const total = entries.reduce((sum, e) => sum + BigInt(e.amount), 0n);
   return { entries, total };
 }
@@ -73,7 +75,7 @@ async function generatorSettings({ entries, total }, plan) {
   return {
     entries,
     outputs: [{ address: plan.to, amount: plan.max ? total : plan.amount }],
-    changeAddress: plan.from,
+    changeAddress: plan.change.address,
     // « Max » : les frais sont déduits du montant reçu, pour vider l'adresse sans reste.
     priorityFee: plan.max ? { amount: 0n, source: FeeSource.ReceiverPays } : 0n,
     feeRate: plan.feeRate,
@@ -97,22 +99,22 @@ async function buildAndAnalyze(utxos, plan) {
   const { transactions, summary } = result;
   try {
     const destSpk = spkHex(payToAddressScript(plan.to));
-    const changeSpk = spkHex(payToAddressScript(plan.from));
+    const changeSpk = spkHex(payToAddressScript(plan.change.address));
     let received = 0n;
+    let hasChange = false;
     for (const tx of transactions) {
       for (const out of tx.serializeToObject().outputs) {
         const spk = spkHex(out.scriptPublicKey);
         if (spk === destSpk) received += BigInt(out.value);
-        else if (spk !== changeSpk) {
+        else if (spk === changeSpk) hasChange = true;
+        else {
           throw new SendError('Transaction inattendue : une sortie ne va ni au destinataire ni à votre adresse. Envoi bloqué.');
         }
       }
     }
-    // Envoi à soi-même : destinataire = adresse de rendu, on ne peut pas distinguer les sorties.
-    if (plan.to === plan.from) received = plan.max ? utxos.total - BigInt(summary.fees) : plan.amount;
     const fees = BigInt(summary.fees);
     summary.free?.();
-    return { transactions, received, fees };
+    return { transactions, received, fees, hasChange };
   } catch (err) {
     transactions.forEach((t) => t.free?.());
     summary.free?.();
@@ -131,16 +133,19 @@ function spkHex(spk) {
  * Prépare et estime un envoi. Aucun secret n'est utilisé.
  * @returns {Promise<object>} le « plan » à présenter à l'utilisateur pour confirmation.
  */
-export async function prepareSend({ connection, from, to, amount, max, feeRate, networkId }) {
+export async function prepareSend({ connection, book, to, amount, max, feeRate, networkId }) {
   if (!connection.isReady) throw new SendError('Aucun nœud connecté.');
   const recipient = await validateRecipient(to, networkId);
   const amountSompi = max ? null : parseKasAmount(amount);
 
-  const utxos = await fetchEntries(connection.rpc, from);
-  if (utxos.entries.length === 0) throw new SendError('Aucun fonds disponible sur cette adresse.', 'amount');
+  const change = book.changeAddress;
+  if (recipient === change.address) throw new SendError('Cette adresse est réservée au rendu de monnaie du wallet.', 'to');
+  const sources = book.trackedAddresses();
+  const utxos = await fetchEntries(connection.rpc, sources);
+  if (utxos.entries.length === 0) throw new SendError('Aucun fonds disponible dans le wallet.', 'amount');
   if (!max && amountSompi > utxos.total) throw new SendError('Montant supérieur au solde disponible.', 'amount');
 
-  const plan = { from, to: recipient, amount: amountSompi, max: !!max, feeRate, networkId };
+  const plan = { sources, change, to: recipient, amount: amountSompi, max: !!max, feeRate, networkId };
   const { transactions, received, fees } = await buildAndAnalyze(utxos, plan);
   const txCount = transactions.length;
   transactions.forEach((t) => t.free?.());
@@ -155,10 +160,12 @@ export async function prepareSend({ connection, from, to, amount, max, feeRate, 
     received,
     debited,
     balance: utxos.total,
-    remaining: utxos.total - debited,
+    // Envoi vers une adresse du wallet : le montant reste dans le wallet, seuls les frais sont perdus.
+    remaining: book.lookup(recipient) ? utxos.total - fees : utxos.total - debited,
     utxoCount: utxos.entries.length,
     txCount,
-    toSelf: recipient === from,
+    inputAddressCount: new Set(utxos.entries.map((e) => addrOf(e))).size,
+    toSelf: !!book.lookup(recipient),
   };
 }
 
@@ -167,25 +174,37 @@ export async function prepareSend({ connection, from, to, amount, max, feeRate, 
  * refuse de signer si le résultat diffère de ce que l'utilisateur a validé.
  * @returns {Promise<{ txids: string[], finalTxId: string }>}
  */
-export async function executeSend({ connection, plan, password }) {
+export async function executeSend({ connection, book, plan, password }) {
+  const resolve = (a) => {
+    const e = book.lookup(a);
+    if (!e) throw new SendError('UTXO inattendu sur une adresse inconnue. Envoi bloqué.');
+    return e;
+  };
   if (!connection.isReady) throw new SendError('Le nœud n’est plus connecté. Rien n’a été envoyé.');
   const rpc = connection.rpc;
 
-  const utxos = await fetchEntries(rpc, plan.from);
+  const utxos = await fetchEntries(rpc, plan.sources);
   if (plan.max && utxos.total !== plan.balance) {
     throw new SendError('Le solde a changé depuis le récapitulatif. Vérifiez à nouveau le montant.', 'changed');
   }
 
-  const { transactions, received, fees } = await buildAndAnalyze(utxos, plan);
+  const { transactions, received, fees, hasChange } = await buildAndAnalyze(utxos, plan);
   try {
     if (fees > plan.fees || received !== plan.received) {
       throw new SendError('Les frais ou le montant ont changé depuis le récapitulatif. Vérifiez-le à nouveau.', 'changed');
     }
 
-    return await withReceiveKey(password, { index: 0, networkId: plan.networkId, expectedAddress: plan.from }, async (key) => {
+    // Clés nécessaires : celles des adresses dont les UTXO sont dépensés (y compris le rendu,
+    // pour les transactions intermédiaires d'un envoi en plusieurs étapes).
+    const needed = new Map();
+    for (const e of utxos.entries) needed.set(addrOf(e), null);
+    needed.set(plan.change.address, null);
+    const entries = [...needed.keys()].map((a) => (a === plan.change.address ? plan.change : resolve(a)));
+
+    return await withKeys(password, { networkId: plan.networkId, entries }, async (keys) => {
       const txids = [];
       for (const tx of transactions) {
-        tx.sign([key]);
+        tx.sign(keys, false);
         try {
           txids.push(await tx.submit(rpc));
         } catch (err) {
@@ -199,7 +218,7 @@ export async function executeSend({ connection, plan, password }) {
           throw e;
         }
       }
-      return { txids, finalTxId: txids[txids.length - 1] };
+      return { txids, finalTxId: txids[txids.length - 1], usedChange: hasChange || transactions.length > 1 };
     });
   } finally {
     transactions.forEach((t) => t.free?.());
@@ -211,4 +230,9 @@ function explainSdkError(err) {
   if (/insufficient/i.test(msg)) return 'Solde insuffisant pour couvrir le montant et les frais.';
   if (/storage mass/i.test(msg)) return 'Montant trop petit : il dépasse la limite de « storage mass » du réseau (KIP-9). Envoyez un montant plus élevé.';
   return msg;
+}
+
+function addrOf(entry) {
+  const a = entry.address ?? entry.entry?.address;
+  return a?.toString?.() ?? String(a);
 }

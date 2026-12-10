@@ -14,6 +14,7 @@ function readAll() {
   }
 }
 
+// Clé : réseau + adresse de réception n° 0 du wallet (identifiant stable du wallet).
 const bucketKey = (networkId, address) => `${networkId}|${address}`;
 
 export function recordSend({ networkId, from, to, amount, fee, txid }) {
@@ -30,16 +31,16 @@ export function recordSend({ networkId, from, to, amount, fee, txid }) {
 }
 
 /** Entrées locales au même format que `summarizeTx`. */
-export function localEntries(networkId, address) {
+export function localEntries(networkId, address, isOurs = (a) => a === address) {
   const list = readAll()[bucketKey(networkId, address)];
   if (!Array.isArray(list)) return [];
-  return list.map((e) => ({
+  return list.map((e) => ({ ...e, self: isOurs(e.to) })).map((e) => ({
     txid: e.txid,
     time: e.time,
     confirmed: null, // inconnu localement
-    direction: e.to === address ? 'self' : 'out',
-    amount: e.to === address ? 0n : BigInt(e.amount),
-    net: e.to === address ? -BigInt(e.fee) : -(BigInt(e.amount) + BigInt(e.fee)),
+    direction: e.self ? 'self' : 'out',
+    amount: e.self ? 0n : BigInt(e.amount),
+    net: e.self ? -BigInt(e.fee) : -(BigInt(e.amount) + BigInt(e.fee)),
     fee: BigInt(e.fee),
     counterparty: e.to,
     isCoinbase: false,

@@ -9,10 +9,11 @@ const ICONS = {
   send: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg>',
   receive: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 7 7 17M15 17H7V9"/></svg>',
   shield: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 9.5 4-1.2 7-5 7-9.5V6l-7-3z"/><path d="m9 12 2 2 4-4"/></svg>',
+  list: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.2"/><circle cx="4.5" cy="12" r="1.2"/><circle cx="4.5" cy="18" r="1.2"/></svg>',
   node: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><circle cx="5" cy="5" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="m7 7 3 3M17 7l-3 3M7 17l3-3M17 17l-3-3"/></svg>',
 };
 
-export function renderShell(root, { onOpenMenu, onOpenNode, onConnect, onCreateWallet, onImportWallet, onReceive, onSend, onRefreshBalance }) {
+export function renderShell(root, { onOpenMenu, onOpenNode, onConnect, onCreateWallet, onImportWallet, onReceive, onSend, onRefreshBalance, onOpenAddresses }) {
   root.innerHTML = `
     <div class="device">
       <header class="topbar">
@@ -68,6 +69,15 @@ export function renderShell(root, { onOpenMenu, onOpenNode, onConnect, onCreateW
           </button>
         </div>
 
+        <section class="list-card node-summary addr-summary" id="addr-summary" role="button" tabindex="0" hidden>
+          <span class="empty-icon">${ICONS.list}</span>
+          <div class="node-summary-text">
+            <strong>Adresses</strong>
+            <small class="muted" id="addr-summary-line">—</small>
+          </div>
+          <span class="chev" aria-hidden="true">›</span>
+        </section>
+
         <section class="list-card">
           <div class="list-head">
             <h2>Covenants</h2>
@@ -101,6 +111,8 @@ export function renderShell(root, { onOpenMenu, onOpenNode, onConnect, onCreateW
   $('#create-wallet').addEventListener('click', onCreateWallet);
   $('#import-wallet').addEventListener('click', onImportWallet);
   $('#receive-btn').addEventListener('click', onReceive);
+  $('#addr-summary').addEventListener('click', () => onOpenAddresses?.());
+  $('#addr-summary').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpenAddresses?.(); } });
   $('#send-btn').addEventListener('click', onSend);
   $('#balance-refresh').addEventListener('click', onRefreshBalance);
   $('#net-chip').addEventListener('click', onOpenNode);
@@ -130,7 +142,7 @@ export function renderShell(root, { onOpenMenu, onOpenNode, onConnect, onCreateW
         case BalanceStatus.OK:
           text.textContent = b.partial
             ? `Nœud non synchronisé : solde possiblement incomplet (${time})`
-            : `Adresse n° 0 · en direct · ${time}`;
+            : `${b.byAddress?.size > 1 ? `${b.byAddress.size} adresses` : '1 adresse'} · en direct · ${time}`;
           break;
         default: text.textContent = '';
       }
@@ -146,7 +158,9 @@ export function renderShell(root, { onOpenMenu, onOpenNode, onConnect, onCreateW
         ? (address ? shortAddress(address) : '…')
         : 'Aucun wallet configuré';
       $('#account-sub').title = address || '';
+      $('#addr-summary').hidden = !wallet;
     },
+    setAddressSummary(text) { $('#addr-summary-line').textContent = text; },
     update(state) {
       const meta = STATUS_META[state.status];
       const chip = $('#net-chip');

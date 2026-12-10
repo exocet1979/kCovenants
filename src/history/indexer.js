@@ -71,10 +71,39 @@ export async function fetchTransactionsPage(networkId, address, { before, limit 
 }
 
 /**
- * Résume une transaction du point de vue de `address`.
+ * Parmi `addresses`, renvoie celles qui ont déjà eu une transaction (découverte des wallets HD).
+ * @returns {Promise<string[]>}
+ */
+export async function fetchActive(networkId, addresses) {
+  const base = INDEXERS[networkId];
+  if (!base) throw new Error(`Aucun indexeur connu pour ${networkId}.`);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+  try {
+    const res = await fetch(`${base}/addresses/active`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ addresses }),
+      signal: ctrl.signal,
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+      cache: 'no-store',
+    });
+    if (!res.ok) throw new Error(`Indexeur : erreur HTTP ${res.status}.`);
+    const data = await res.json();
+    if (!Array.isArray(data)) throw new Error('Réponse inattendue de l’indexeur.');
+    return data.filter((x) => x?.active === true && addresses.includes(x.address)).map((x) => x.address);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Résume une transaction du point de vue de `ours` (une adresse ou un Set de nos adresses).
  * Les données viennent d'un service tiers : elles servent à l'affichage, jamais à une décision de signature.
  */
-export function summarizeTx(tx, address) {
+export function summarizeTx(tx, ours) {
+  const mine = ours instanceof Set ? ours : new Set([ours]);
   let received = 0n; // sorties vers notre adresse
   let spent = 0n;    // entrées provenant de notre adresse
   let inputsTotal = 0n;
@@ -86,7 +115,7 @@ export function summarizeTx(tx, address) {
   for (const o of tx.outputs ?? []) {
     const amount = BigInt(o.amount ?? 0n);
     outputsTotal += amount;
-    if (o.script_public_key_address === address) received += amount;
+    if (mine.has(o.script_public_key_address)) received += amount;
     else {
       othersOut += amount;
       counterparty ??= o.script_public_key_address ?? null;
@@ -96,14 +125,14 @@ export function summarizeTx(tx, address) {
     if (i.previous_outpoint_amount == null) { inputsResolved = false; continue; }
     const amount = BigInt(i.previous_outpoint_amount);
     inputsTotal += amount;
-    if (i.previous_outpoint_address === address) spent += amount;
+    if (mine.has(i.previous_outpoint_address)) spent += amount;
   }
 
   const isCoinbase = (tx.inputs ?? []).length === 0;
   const net = received - spent;
   const direction = spent === 0n ? 'in' : othersOut > 0n ? 'out' : 'self';
   if (direction === 'in') {
-    counterparty = (tx.inputs ?? []).find((i) => i.previous_outpoint_address && i.previous_outpoint_address !== address)
+    counterparty = (tx.inputs ?? []).find((i) => i.previous_outpoint_address && !mine.has(i.previous_outpoint_address))
       ?.previous_outpoint_address ?? null;
   }
   const fee = !isCoinbase && inputsResolved ? inputsTotal - outputsTotal : null;

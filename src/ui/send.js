@@ -26,7 +26,7 @@ export function createSendScreen(root, { connection, onSent }) {
   const body = el.querySelector('[data-body]');
   const title = el.querySelector('[data-title]');
 
-  let ctx = null;   // { from, networkId, balance }
+  let ctx = null;   // { book, networkId, balance }
   let form = null;  // dernière saisie, conservée pour revenir en arrière
   let plan = null;
   let tiers = [];
@@ -105,7 +105,7 @@ export function createSendScreen(root, { connection, onSent }) {
       btn.textContent = 'Estimation…';
       try {
         plan = await prepareSend({
-          connection, from: ctx.from, to: form.to, amount: form.amount, max,
+          connection, book: ctx.book, to: form.to, amount: form.amount, max,
           feeRate: tier.feeRate, networkId: ctx.networkId,
         });
         plan.tier = tier;
@@ -155,13 +155,14 @@ export function createSendScreen(root, { connection, onSent }) {
           <span class="muted">À</span>
           <div class="address mono">${highlightAddress(plan.to)}</div>
         </div>
-        ${plan.toSelf ? '<div class="inline-warn">Vous envoyez à votre propre adresse.</div>' : ''}
+        ${plan.toSelf ? '<div class="inline-warn">Vous envoyez à une adresse de votre propre wallet.</div>' : ''}
         <dl class="summary">
           <dt>Frais réseau</dt><dd>${formatKas(plan.fees)} ${u} · ${escapeHtml(plan.tier.label)}</dd>
           <dt>Total débité</dt><dd><strong>${formatKas(plan.debited)} ${u}</strong></dd>
           <dt>Solde après envoi</dt><dd>${formatKas(plan.remaining)} ${u}</dd>
           <dt>Réseau</dt><dd>${escapeHtml(plan.networkId)}</dd>
-          <dt>Depuis</dt><dd class="mono small">${escapeHtml(shortAddr(plan.from))}</dd>
+          <dt>Depuis</dt><dd>${plan.inputAddressCount > 1 ? `${plan.inputAddressCount} adresses du wallet` : '1 adresse du wallet'}</dd>
+          <dt>Rendu de monnaie</dt><dd class="mono small" title="${escapeHtml(plan.change.address)}">Rendu n° ${plan.change.index} · ${escapeHtml(shortAddr(plan.change.address))}</dd>
           ${plan.txCount > 1 ? `<dt>Transactions</dt><dd>${plan.txCount} (regroupement de ${plan.utxoCount} UTXO)</dd>` : ''}
         </dl>
         <p class="hint">Une transaction diffusée ne peut pas être annulée. Vérifiez l’adresse caractère par caractère.</p>
@@ -189,7 +190,7 @@ export function createSendScreen(root, { connection, onSent }) {
       btn.disabled = true;
       btn.textContent = 'Signature et diffusion…';
       try {
-        const res = await executeSend({ connection, plan, password: pw });
+        const res = await executeSend({ connection, book: ctx.book, plan, password: pw });
         busy = false;
         renderDone(res);
         onSent?.(res, plan);
@@ -242,9 +243,9 @@ export function createSendScreen(root, { connection, onSent }) {
   }
 
   return {
-    open({ from, networkId, balance }) {
+    open({ book, networkId, balance }) {
       if (!el.hidden) return;
-      ctx = { from, networkId, balance: balance ?? 0n };
+      ctx = { book, networkId, balance: balance ?? 0n };
       form = null;
       el.hidden = false;
       renderForm();
