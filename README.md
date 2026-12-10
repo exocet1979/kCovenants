@@ -74,6 +74,14 @@ Un nœud Kaspa ne fournit pas l'historique d'une adresse (`src/history/`).
 - Chaque transaction a sa fiche : statut, date, frais, effet sur le solde, contrepartie, identifiant et lien vers `explorer-tn10.kaspa.org`.
 - Les données de l'indexeur servent **uniquement à l'affichage**, jamais à une décision de signature. L'envoi s'appuie sur les UTXO lus sur le nœud.
 
+## En ligne
+
+- Application : https://k-covenants.vercel.app (Vercel, redéployée à chaque push sur `main`)
+- Code : dépôt privé https://github.com/exocet1979/kCovenants
+- En-têtes de sécurité définis dans `vercel.json` (CSP, `frame-ancestors 'none'`, `no-referrer`, `nosniff`).
+- La minification JS est désactivée (`vite.config.js`), car le code de liaison wasm-bindgen du SDK vérifie le nom des classes.
+- Les wallets restent dans le navigateur de chaque appareil : sur un nouvel appareil, il faut réimporter le wallet avec la phrase.
+
 ## Lancer
 
 ```powershell
@@ -81,7 +89,7 @@ npm install
 npm run dev
 ```
 
-Puis ouvrir http://localhost:5173.
+Puis ouvrir http://localhost:5173. Pour tester le build de production en local : `npm run build` puis `npm run preview` (port 4173).
 
 ## Structure
 
