@@ -1,0 +1,15 @@
+{
+  "name": "kcovenants",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Wallet Kaspa visuel avec support des covenants UTXO (Toccata)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "vite": "^8.4.2"
+  }
+}

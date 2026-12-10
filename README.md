@@ -1,0 +1,92 @@
+# kCovenants
+
+Wallet web Kaspa visuel (design inspiré de Kaspium) avec, à terme, la création et la gestion de covenants UTXO (Toccata).
+
+## État actuel
+
+- Interface de base : accueil (solde, Envoyer / Recevoir, covenants, transactions) et écran **Nœud**.
+- Connexion à un nœud **testnet-10** via wRPC (Borsh), avec le SDK WASM officiel `rusty-kaspa` v2.1.0 (`vendor/kaspa`, voir `VERSION.md`) :
+  - **Nœud public** : choisi par le `Resolver` officiel ;
+  - **Mon nœud** : URL `ws://` / `wss://` (port testnet-10 par défaut : `17210`).
+
+La connexion n'est déclarée « Connecté » que si :
+1. le WebSocket est ouvert ;
+2. `getServerInfo()` répond ;
+3. le `networkId` annoncé par le nœud est bien celui choisi (sinon la connexion est refusée et fermée) ;
+4. le nœud est synchronisé (`isSynced`), sinon l'état est « Non synchronisé ».
+
+Le score DAA virtuel est suivi en direct (`subscribeVirtualDaaScoreChanged`), et un bouton **Ping** mesure la latence.
+
+## Création de wallet
+
+Parcours en 5 étapes (menu « Créer un wallet » de l'accueil) :
+1. avertissements à cocher ;
+2. phrase BIP39 de 24 mots générée par le SDK, masquée jusqu'au clic « afficher », non copiable, retirée de la page dès l'étape suivante ;
+3. vérification de 3 mots tirés au hasard ;
+4. mot de passe (10 caractères minimum, robustesse contrôlée) ;
+5. récapitulatif et confirmation explicite.
+
+Stockage local (`localStorage`, clé `kc.wallet.v1`) :
+- phrase **chiffrée** : AES-256-GCM, clé PBKDF2-SHA256 à 600 000 itérations, sel et IV aléatoires (`src/wallet/vault-crypto.js`). Après chiffrement, l'app vérifie qu'elle peut déchiffrer la phrase avant d'écrire quoi que ce soit ;
+- clé publique étendue du compte (`kpub`, chemin `m/44'/111111'/0'`) : publique, elle sert à dériver les adresses de réception sans mot de passe.
+
+Jamais stockés ni journalisés : la phrase en clair, le seed, le xprv et les clés privées.
+
+Limite connue : en JavaScript, une chaîne ne peut pas être effacée de la mémoire de façon garantie. La phrase n'existe donc en mémoire que pendant le parcours de création.
+
+Un wallet se supprime depuis le menu ; il faut taper « SUPPRIMER » pour confirmer.
+
+## Import de wallet
+
+Bouton « Importer » de l'accueil (`src/ui/import-wallet.js`) :
+1. avertissements (appareil de confiance, hameçonnage) ;
+2. saisie de 12 ou 24 mots, masqués par défaut. On peut coller la phrase entière dans la première case : elle est répartie automatiquement et le nombre de mots est détecté. La phrase est validée par le SDK (orthographe et somme de contrôle BIP39) ;
+3. aperçu : adresse n° 0 et soldes lus sur le nœud pour 20 adresses de réception et 20 de rendu. Si des fonds se trouvent ailleurs qu'à l'adresse n° 0, un avertissement le signale, car l'app ne gère encore que cette adresse ;
+4. mot de passe (étape commune avec la création : `src/ui/password-step.js`) ;
+5. confirmation explicite, puis chiffrement (même coffre que la création, `origin: 'imported'`).
+
+Après création ou import, l'app demande au navigateur un stockage persistant (`navigator.storage.persist()`). Le stockage local d'un navigateur peut quand même être effacé : **la phrase papier reste la seule sauvegarde fiable.**
+
+## Solde
+
+Le solde affiché est celui de l'adresse de réception n° 0 (`src/wallet/balance.js`) :
+- il est lu avec `getBalanceByAddress`, ce qui demande un nœud avec index UTXO ;
+- il se met à jour en direct grâce à `subscribeUtxosChanged` : à chaque notification, le solde est relu sur le nœud ;
+- les abonnements sont refaits à chaque reconnexion ;
+- hors ligne, le dernier solde connu reste affiché en grisé, avec son heure ;
+- les montants sont calculés en BigInt (1 KAS = 10^8 sompi), sans perte de précision. L'unité affichée est TKAS sur testnet.
+
+## Envoi
+
+L'envoi part de l'adresse n° 0, et la monnaie revient sur cette même adresse (`src/wallet/send.js`, `src/ui/send.js`).
+1. **Saisie** : adresse (le préfixe doit correspondre au réseau), montant (8 décimales max) ou « Max », palier de frais tiré de `getFeeEstimate`.
+2. **Récapitulatif** : les transactions sont construites sans signature par le `Generator` du SDK. Le récapitulatif est calculé à partir de leurs **sorties réelles** : chaque sortie doit aller au destinataire ou à notre adresse, sinon l'envoi est bloqué. En « Max », les frais sont déduits du montant reçu.
+3. **Mot de passe → signature → diffusion** : les transactions sont reconstruites à partir des UTXO actuels. Si le montant reçu diffère ou si les frais augmentent, rien n'est signé et le récapitulatif doit être revu. Le mot de passe déchiffre la phrase, puis la clé de l'adresse n° 0 est dérivée. L'app vérifie que cette clé correspond bien à l'adresse avant de signer. La clé est libérée juste après la signature.
+
+Note CSP : le SDK évalue un polyfill `requestAnimationFrame` avec `new Function`. Plutôt que d'autoriser `unsafe-eval`, `src/node/kaspa.js` remplace **uniquement ce texte exact** par une fonction équivalente. Toute autre évaluation reste bloquée.
+
+## Historique
+
+Un nœud Kaspa ne fournit pas l'historique d'une adresse (`src/history/`).
+- **Indexeur public** (activé par défaut, désactivable dans le menu) : `api-tn10.kaspa.org`, avec l'endpoint `full-transactions-page` (pagination par date, entrées résolues en mode `light`). L'indexeur voit l'adresse demandée. Les requêtes partent sans cookies ni referrer. Les montants sont lus en BigInt directement depuis le texte JSON, pour ne perdre aucune précision au-delà de 2^53.
+- **Historique local** : les envois faits depuis l'app (données publiques uniquement). C'est la seule source quand l'indexeur est désactivé. Un envoi pas encore indexé s'affiche « En attente ».
+- L'historique est relu quand le solde change, ou après un envoi.
+- Chaque transaction a sa fiche : statut, date, frais, effet sur le solde, contrepartie, identifiant et lien vers `explorer-tn10.kaspa.org`.
+- Les données de l'indexeur servent **uniquement à l'affichage**, jamais à une décision de signature. L'envoi s'appuie sur les UTXO lus sur le nœud.
+
+## Lancer
+
+```powershell
+npm install
+npm run dev
+```
+
+Puis ouvrir http://localhost:5173.
+
+## Structure
+
+- `src/node/kaspa.js` : chargement unique du SDK WASM.
+- `src/node/connection.js` : `NodeConnection` (connexion, vérification, reconnexion, abonnements).
+- `src/ui/` : écrans (accueil, nœud).
+- `src/wallet/` : génération, dérivation, chiffrement et stockage du wallet.
+- `src/settings.js` : préférences non sensibles.
