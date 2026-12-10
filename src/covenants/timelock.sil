@@ -1,0 +1,19 @@
+pragma silverscript ^0.1.0;
+
+// kCovenants — Coffre à déverrouillage différé (time-lock absolu).
+//
+// Règle de dépense unique :
+//   les fonds ne peuvent être dépensés QUE si
+//     1. la date de la transaction (tx.time, en millisecondes Unix, comparée au temps médian passé
+//        du réseau) est au moins `unlockAt`, ET
+//     2. la transaction est signée par la clé `owner` (Schnorr, 32 octets).
+//
+// Avant `unlockAt`, personne — pas même le propriétaire — ne peut dépenser ces fonds.
+// Après `unlockAt`, seul le propriétaire peut les dépenser, vers la destination de son choix.
+// Le contrat ne contraint pas les sorties : ce n'est pas un covenant à état, c'est un verrou.
+contract TimeLock(pubkey owner, temporal unlockAt) {
+    entry unlock(sig ownerSig) {
+        require(tx.time >= unlockAt);
+        require(checkSig(ownerSig, owner));
+    }
+}

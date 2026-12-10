@@ -66,6 +66,15 @@ export async function getFeeTiers(rpc) {
 
 async function fetchEntries(rpc, sources) {
   const { entries } = await rpc.getUtxosByAddresses(sources);
+  // Ordre déterministe (le nœud renvoie les UTXO dans un ordre variable) : le plan confirmé et la
+  // transaction signée sélectionnent alors les mêmes entrées. Les plus gros montants d'abord.
+  entries.sort((a, b) => {
+    const d = BigInt(b.amount) - BigInt(a.amount);
+    if (d !== 0n) return d > 0n ? 1 : -1;
+    const ta = String(a.outpoint.transactionId);
+    const tb = String(b.outpoint.transactionId);
+    return ta === tb ? a.outpoint.index - b.outpoint.index : (ta < tb ? -1 : 1);
+  });
   const total = entries.reduce((sum, e) => sum + BigInt(e.amount), 0n);
   return { entries, total };
 }

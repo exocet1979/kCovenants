@@ -11,6 +11,10 @@ import { loadSettings, saveSettings } from './settings.js';
 import { loadWallet, deleteWallet } from './wallet/wallet.js';
 import { AddressBook, clearAddressBook } from './wallet/addresses.js';
 import { createAddressesScreen } from './ui/addresses.js';
+import { createTimeLockUI, relative } from './ui/timelock.js';
+import { listLocks } from './covenants/registry.js';
+import { networkTime } from './covenants/timelock.js';
+import { formatKas, unitFor } from './wallet/balance.js';
 import { BalanceTracker } from './wallet/balance.js';
 import { HistoryService } from './history/history.js';
 import { recordSend } from './history/local.js';
@@ -36,6 +40,15 @@ const shell = renderShell(app, {
   onCreateWallet: () => walletFlow.open(),
   onImportWallet: () => importFlow.open(),
   onReceive: () => { if (book) receive.open({ entry: book.currentReceive, networkId: settings.networkId }); },
+  onNewTimeLock: () => {
+    if (!book) return;
+    if (!connection.isReady) { nodeScreen.open(); return; }
+    timeLockUI.openCreate();
+  },
+  onOpenLock: (addr) => {
+    const lock = listLocks(address, settings.networkId).find((l) => l.address === addr);
+    if (lock) timeLockUI.openDetail(lock);
+  },
   onOpenAddresses: () => { if (book) addressesScreen.open({ book, balance, networkId: settings.networkId }); },
   onSend: () => {
     if (!book) return;
@@ -93,8 +106,54 @@ const sendScreen = createSendScreen(document.body, {
   },
 });
 
+const timeLockUI = createTimeLockUI(document.body, {
+  connection,
+  getContext: () => ({ wallet, book, networkId: settings.networkId, address, balance: balance.state.sompi ?? 0n }),
+  onChanged: async ({ sent, plan } = {}) => {
+    if (sent?.finalTxId) {
+      recordSend({ networkId: plan.networkId, from: address, to: plan.to, amount: plan.received, fee: plan.fees, txid: sent.finalTxId });
+    }
+    if (sent?.usedChange && book && plan.change.address === book.changeAddress.address) await book.commitChange();
+    balance.refresh();
+    history.refreshSoon(4000);
+    refreshLocks();
+    setTimeout(refreshLocks, 4000);
+  },
+});
+
+/** Relit l'état des time-locks enregistrés (fonds sur chaque adresse de contrat, heure du réseau). */
+let locksSeq = 0;
+async function refreshLocks() {
+  const seq = ++locksSeq;
+  const locks = wallet && address ? listLocks(address, settings.networkId) : [];
+  const fmt = { unit: unitFor(settings.networkId), format: (v) => formatKas(v), when: relative, now: Date.now() };
+  if (!locks.length || !connection.isReady) {
+    shell.setLocks(locks.map((l) => ({ ...l, amount: null, open: false })), fmt);
+    return;
+  }
+  try {
+    const rpc = connection.rpc;
+    const now = await networkTime(rpc);
+    const { entries } = await rpc.getUtxosByAddresses(locks.map((l) => l.address));
+    const by = new Map();
+    for (const e of entries) {
+      const a = e.address?.toString?.() ?? String(e.address);
+      by.set(a, (by.get(a) ?? 0n) + BigInt(e.amount));
+    }
+    if (seq !== locksSeq) return;
+    const rows = locks
+      .map((l) => ({ ...l, amount: by.get(l.address) ?? 0n, open: now > l.unlockAt }))
+      .sort((a, b) => (a.amount === 0n) - (b.amount === 0n) || a.unlockAt - b.unlockAt);
+    shell.setLocks(rows, { ...fmt, now });
+  } catch { /* état réseau indisponible : on réessaiera au prochain rafraîchissement */ }
+}
+setInterval(refreshLocks, 30_000);
+connection.addEventListener('ready', () => refreshLocks());
+
 const menu = createMenu(document.body, {
   onOpenNode: () => nodeScreen.open(),
+  // Le registre des time-locks (données publiques) est conservé : après réimport de la phrase,
+  // les contrats en cours réapparaissent.
   onDeleteWallet: () => { if (wallet) clearAddressBook(wallet); deleteWallet(); wallet = null; refreshWallet(); },
   onToggleIndexer: (enabled) => {
     settings.historyIndexer = enabled;
@@ -111,6 +170,7 @@ async function refreshWallet() {
   shell.setWallet(wallet, address);
   menu.setWallet(wallet);
   await onBookChange();
+  refreshLocks();
   if (connection.isReady) discover();
 }
 
@@ -167,6 +227,7 @@ balance.addEventListener('change', (e) => {
   if (book && e.detail.status === 'ok') book.markUsed(balance.fundedAddresses());
   updateAddressSummary();
   addressesScreen.refresh();
+  refreshLocks();
   const s = e.detail.sompi;
   if (s != null && lastSompi != null && s !== lastSompi) history.refreshSoon();
   if (s != null) lastSompi = s;

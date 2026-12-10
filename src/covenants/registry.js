@@ -1,0 +1,48 @@
+// Registre local des time-locks créés depuis ce wallet. Données publiques uniquement :
+// paramètres du contrat (clé publique du propriétaire = adresse de réception n° 0, date de déblocage),
+// adresse P2SH et identifiants de transaction. Aucun secret.
+//
+// IMPORTANT : sans la date de déblocage exacte, l'adresse du contrat ne peut pas être recalculée.
+// D'où l'export de sauvegarde proposé dans l'interface.
+
+const KEY = 'kc.timelocks.v1';
+
+function readAll() {
+  try {
+    const v = JSON.parse(localStorage.getItem(KEY) || '{}');
+    return v && typeof v === 'object' ? v : {};
+  } catch {
+    return {};
+  }
+}
+
+const bucket = (walletKey, networkId) => `${networkId}|${walletKey}`;
+
+export function listLocks(walletKey, networkId) {
+  const list = readAll()[bucket(walletKey, networkId)];
+  return Array.isArray(list) ? list : [];
+}
+
+export function saveLock(walletKey, networkId, lock) {
+  const all = readAll();
+  const k = bucket(walletKey, networkId);
+  const list = Array.isArray(all[k]) ? all[k] : [];
+  const i = list.findIndex((l) => l.address === lock.address);
+  if (i >= 0) list[i] = { ...list[i], ...lock };
+  else list.push(lock);
+  all[k] = list;
+  localStorage.setItem(KEY, JSON.stringify(all));
+}
+
+export function removeLock(walletKey, networkId, address) {
+  const all = readAll();
+  const k = bucket(walletKey, networkId);
+  all[k] = (all[k] ?? []).filter((l) => l.address !== address);
+  localStorage.setItem(KEY, JSON.stringify(all));
+}
+
+export function clearLocks(walletKey) {
+  const all = readAll();
+  for (const k of Object.keys(all)) if (k.endsWith(`|${walletKey}`)) delete all[k];
+  localStorage.setItem(KEY, JSON.stringify(all));
+}

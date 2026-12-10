@@ -107,7 +107,8 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .btn { border: 0; border-radius: 14px; padding: 13px 18px; font-weight: 700; cursor: pointer; }
 .btn-sm { padding: 8px 12px; font-size: 13px; border-radius: 10px; }
 .btn-primary { background: var(--accent); color: var(--accent-ink); }
-.btn-primary:disabled { opacity: 0.55; cursor: wait; }
+.btn-primary:disabled { opacity: 0.4; cursor: not-allowed; filter: grayscale(0.6); }
+.btn-ghost:disabled { opacity: 0.45; cursor: not-allowed; }
 .btn-ghost { background: transparent; border: 1px solid var(--line); color: var(--text); }
 .btn-ghost:hover { background: var(--surface-2); }
 
@@ -345,3 +346,26 @@ a.btn { display: block; text-align: center; text-decoration: none; }
 .addr-main .pill { margin-left: 4px; }
 .addr-side { display: flex; align-items: center; gap: 8px; font-size: 13px; white-space: nowrap; }
 .pill-muted { background: rgba(255, 255, 255, 0.08); color: var(--muted); }
+
+/* Covenants · time-lock */
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 8px; }
+.chip { border: 1px solid var(--line); background: var(--surface-2); color: var(--text); border-radius: 999px; padding: 7px 12px; font-size: 13px; cursor: pointer; display: inline-flex; flex-direction: column; align-items: center; line-height: 1.15; }
+.chip small { font-size: 10px; color: var(--muted); }
+.chip.on { border-color: var(--accent); background: rgba(73, 234, 203, 0.12); color: var(--accent); }
+.tl-line { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); margin: 4px 0; }
+.tl-bar { position: relative; height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--accent) 0%, rgba(242, 193, 78, 0.9) 100%); }
+.tl-line.open .tl-bar { background: var(--accent); }
+.tl-lock { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 18px; background: var(--surface); padding: 0 6px; border-radius: 8px; }
+.tl-dot.end { color: var(--text); font-weight: 600; text-align: right; }
+.rules { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 1.45; }
+details.source summary { cursor: pointer; font-size: 13px; color: var(--accent); }
+details.source pre { white-space: pre-wrap; background: var(--surface-2); padding: 10px; border-radius: 10px; max-height: 280px; overflow: auto; margin: 8px 0 0; }
+.countdown { font-size: 13px; color: var(--warn); }
+.done-icon { font-size: 40px; text-align: center; }
+.lock-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; }
+.lock-row { display: flex; align-items: center; gap: 12px; padding: 10px 4px; border: 0; background: none; color: inherit; width: 100%; text-align: left; cursor: pointer; border-radius: 10px; }
+.lock-row:hover { background: var(--surface-2); }
+.lock-list li + li .lock-row { border-top: 1px solid var(--line); border-radius: 0; }
+.lock-ico { font-size: 20px; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%; background: var(--surface-2); flex: none; }
+.lock-row[data-open="1"] .lock-ico { background: rgba(73, 234, 203, 0.14); }
+.cov-total { font-size: 12px; color: var(--muted); margin-top: 6px; }

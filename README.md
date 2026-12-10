@@ -56,6 +56,33 @@ Le wallet suit le standard BIP44 : adresses de réception `m/44'/111111'/0'/0/i`
 - **Écran Adresses** : liste des adresses suivies, avec le solde de chacune, la réception actuelle et le prochain rendu.
 - Seules des données publiques sont manipulées : les adresses sont dérivées de la clé publique du compte. Les index sont enregistrés localement (`kc.addrbook.v1`).
 
+## Covenants : time-lock
+
+Le premier covenant est un **coffre à déverrouillage différé** (`src/covenants/timelock.sil`, Silverscript) :
+
+```
+contract TimeLock(pubkey owner, temporal unlockAt) {
+    entry unlock(sig ownerSig) {
+        require(tx.time >= unlockAt);
+        require(checkSig(ownerSig, owner));
+    }
+}
+```
+
+- **Règle** : avant `unlockAt`, personne ne peut dépenser les fonds, pas même le propriétaire. Après, seule la clé `owner` peut les dépenser. `owner` est la clé publique de l'adresse de réception n° 0.
+- **Compilation** : le compilateur Silverscript officiel tourne dans le navigateur en WASM (`vendor/silverscript`, construit par `tools/silverscript-wasm`). Le contrat est compilé avec les paramètres de chaque utilisateur, puis payé en P2SH.
+- **Audit du bytecode généré** : vérification du tag de dispatch KCC-01 de `unlock`, contrôle de la taille de la signature (65 octets), `unlockAt` ≥ `LOCK_TIME_THRESHOLD`, `OP_CHECKLOCKTIMEVERIFY`, puis `OP_CHECKSIG` avec la clé du propriétaire. Un tag inconnu mène à `OP_RETURN`.
+- **Déblocage** : la transaction porte `lockTime = unlockAt` et `sequence = 0`. Le nœud ne l'accepte que lorsque le temps médian passé du réseau dépasse `unlockAt`.
+- **Sauvegarde** : l'adresse du contrat dépend de la date exacte. L'app propose une sauvegarde JSON publique (paramètres, adresse, source), indispensable avec la phrase si le navigateur est effacé.
+- **Tests sur testnet-10** :
+
+  | Tentative | Résultat |
+  | --- | --- |
+  | Déblocage avant l'échéance | refusé : `input #0 is not finalized` |
+  | Contournement avec `lockTime = 0` | refusé par le script : `Unsatisfied lock time` |
+  | Mauvaise clé après l'échéance | refusé : `script ran, but verification failed` |
+  | Bonne clé après l'échéance | accepté |
+
 ## Solde
 
 Le solde affiché est le total de toutes les adresses suivies du wallet (`src/wallet/balance.js`) :

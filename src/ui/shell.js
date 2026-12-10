@@ -13,7 +13,7 @@ const ICONS = {
   node: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><circle cx="5" cy="5" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="m7 7 3 3M17 7l-3 3M7 17l3-3M17 17l-3-3"/></svg>',
 };
 
-export function renderShell(root, { onOpenMenu, onOpenNode, onConnect, onCreateWallet, onImportWallet, onReceive, onSend, onRefreshBalance, onOpenAddresses }) {
+export function renderShell(root, { onOpenMenu, onOpenNode, onConnect, onCreateWallet, onImportWallet, onReceive, onSend, onRefreshBalance, onOpenAddresses, onNewTimeLock, onOpenLock }) {
   root.innerHTML = `
     <div class="device">
       <header class="topbar">
@@ -52,7 +52,7 @@ export function renderShell(root, { onOpenMenu, onOpenNode, onConnect, onCreateW
         <div class="banner banner-accent banner-stack" id="wallet-banner" hidden>
           <div>
             <strong>Aucun wallet</strong>
-            <p>Créez un wallet ou importez-en un existant pour recevoir des KAS et, bientôt, configurer des covenants.</p>
+            <p>Créez un wallet ou importez-en un existant pour recevoir des KAS et créer des covenants (time-lock).</p>
           </div>
           <div class="btn-row">
             <button class="btn btn-primary btn-sm" id="create-wallet">Créer un wallet</button>
@@ -78,14 +78,17 @@ export function renderShell(root, { onOpenMenu, onOpenNode, onConnect, onCreateW
           <span class="chev" aria-hidden="true">›</span>
         </section>
 
-        <section class="list-card">
+        <section class="list-card" id="cov-card">
           <div class="list-head">
             <h2>Covenants</h2>
-            <span class="pill">bientôt</span>
+            <button class="btn btn-ghost btn-sm" id="new-timelock" disabled>+ Time-lock</button>
           </div>
-          <div class="empty">
-            <span class="empty-icon">${ICONS.shield}</span>
-            <p>Time-lock, vault, limites de dépense, récupération, héritage… configurables visuellement.</p>
+          <div id="cov-list">
+            <div class="empty">
+              <span class="empty-icon">${ICONS.shield}</span>
+              <p>Verrouillez des fonds jusqu’à une date avec un <strong>time-lock</strong>. Vault, limites de dépense,
+                récupération et héritage arrivent ensuite.</p>
+            </div>
           </div>
         </section>
 
@@ -112,6 +115,11 @@ export function renderShell(root, { onOpenMenu, onOpenNode, onConnect, onCreateW
   $('#import-wallet').addEventListener('click', onImportWallet);
   $('#receive-btn').addEventListener('click', onReceive);
   $('#addr-summary').addEventListener('click', () => onOpenAddresses?.());
+  $('#new-timelock').addEventListener('click', () => onNewTimeLock?.());
+  $('#cov-list').addEventListener('click', (e) => {
+    const row = e.target.closest('[data-lock]');
+    if (row) onOpenLock?.(row.dataset.lock);
+  });
   $('#addr-summary').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpenAddresses?.(); } });
   $('#send-btn').addEventListener('click', onSend);
   $('#balance-refresh').addEventListener('click', onRefreshBalance);
@@ -159,6 +167,36 @@ export function renderShell(root, { onOpenMenu, onOpenNode, onConnect, onCreateW
         : 'Aucun wallet configuré';
       $('#account-sub').title = address || '';
       $('#addr-summary').hidden = !wallet;
+      $('#new-timelock').disabled = !wallet;
+    },
+    /** rows : [{ address, unlockAt, amount (sompi|null), open, status }] */
+    setLocks(rows, { unit, now, format, when }) {
+      const list = $('#cov-list');
+      if (!rows.length) {
+        list.querySelector('.lock-list')?.remove();
+        list.querySelector('.cov-total')?.remove();
+        const empty = list.querySelector('.empty');
+        if (empty) empty.hidden = false;
+        return;
+      }
+      list.querySelector('.empty').hidden = true;
+      let total = 0n;
+      const items = rows.map((r) => {
+        if (r.amount) total += r.amount;
+        const state = r.amount === 0n ? (r.status === 'unlocked' ? 'Débloqué' : 'Vide')
+          : r.open ? 'Déblocable maintenant' : `S’ouvre ${when(r.unlockAt - now)}`;
+        return `<li><button class="lock-row" data-lock="${escapeHtml(r.address)}" data-open="${r.open ? 1 : 0}">
+          <span class="lock-ico">${r.open || r.amount === 0n ? '🔓' : '🔒'}</span>
+          <span class="tx-main"><span class="tx-label">Time-lock</span><span class="tx-sub">${escapeHtml(state)}</span></span>
+          <span class="tx-amount">${r.amount == null ? '—' : format(r.amount)} <small>${unit}</small></span>
+        </button></li>`;
+      });
+      let ul = list.querySelector('.lock-list');
+      if (!ul) { ul = document.createElement('ul'); ul.className = 'lock-list'; list.appendChild(ul); }
+      ul.innerHTML = items.join('');
+      let tot = list.querySelector('.cov-total');
+      if (!tot) { tot = document.createElement('div'); tot.className = 'cov-total'; list.appendChild(tot); }
+      tot.textContent = total > 0n ? `${format(total)} ${unit} verrouillés (non compris dans le solde)` : '';
     },
     setAddressSummary(text) { $('#addr-summary-line').textContent = text; },
     update(state) {
