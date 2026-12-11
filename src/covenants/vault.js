@@ -21,7 +21,8 @@ import { withKeys } from '../wallet/wallet.js';
 import { SendError } from '../wallet/send.js';
 import { ownerPubkeyHex, OWNER } from './timelock.js';
 
-export const VAULT_SOURCE = source;
+// Fins de ligne normalisées : le source est identique quel que soit le poste de build (Git convertit CRLF/LF).
+export const VAULT_SOURCE = source.replace(/\r\n/g, '\n');
 export const CONTRACT = 'RecoveryVault';
 export const DAA_PER_SECOND = 10;            // Kaspa : 10 blocs par seconde (mesuré sur testnet-10)
 export const MAX_FEE_PER_INPUT = 1_000_000n; // sompi (0,01 KAS) : frais maximum par entrée lors de l'unvault.
@@ -400,7 +401,7 @@ export async function importBackup(text, networkId) {
   try { j = JSON.parse(text); } catch { throw new SendError('Fichier illisible (JSON attendu).'); }
   if (j?.kind !== 'kcovenants.vault.v1') throw new SendError('Ce fichier n’est pas une sauvegarde de vault kCovenants.');
   if (j.network !== networkId) throw new SendError(`Sauvegarde pour le réseau « ${j.network} », alors que l’app est sur « ${networkId} ».`);
-  if (j.source !== VAULT_SOURCE) throw new SendError('Le contrat de cette sauvegarde diffère de celui de cette version de l’app. Import refusé.');
+  if (String(j.source ?? '').replace(/\r\n/g, '\n') !== VAULT_SOURCE) throw new SendError('Le contrat de cette sauvegarde diffère de celui de cette version de l’app. Import refusé.');
   const p = {
     ownerPubkey: String(j.owner?.pubkey ?? '').toLowerCase(),
     recoveryPubkey: String(j.recovery?.pubkey ?? '').toLowerCase(),
