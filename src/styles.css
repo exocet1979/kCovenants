@@ -63,11 +63,8 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
   background: linear-gradient(155deg, #1c2a2a 0%, #121819 70%);
   border: 1px solid #22302f;
 }
-.kaspa-mark {
-  width: 54px; height: 54px; margin: 0 auto 14px; border-radius: 50%; background: var(--accent);
-  display: grid; place-items: center; color: var(--accent-ink);
-}
-.kaspa-mark svg { width: 28px; height: 28px; stroke-width: 3.2; }
+/* Logo officiel Kaspa (kaspa.org/icon.svg) */
+.kaspa-mark { display: block; width: 54px; height: 54px; margin: 0 auto 14px; }
 .balance-label { color: var(--muted); font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; }
 .balance { margin-top: 6px; font-size: 40px; font-weight: 700; letter-spacing: -0.02em; }
 .balance .unit { font-size: 18px; color: var(--accent); font-weight: 600; }

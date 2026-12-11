@@ -3,6 +3,7 @@
 import { Status } from '../node/connection.js';
 import { STATUS_META, formatInt, escapeHtml } from './status.js';
 import { BalanceStatus, formatKas, unitFor } from '../wallet/balance.js';
+import kaspaMarkUrl from '../assets/kaspa-mark.svg?url';
 
 const ICONS = {
   menu: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg>',
@@ -29,9 +30,7 @@ export function renderShell(root, { onOpenMenu, onOpenNode, onConnect, onCreateW
 
       <main class="home">
         <section class="balance-card">
-          <div class="kaspa-mark" aria-hidden="true">
-            <svg viewBox="0 0 32 32"><path d="M12 7v18M12 16l8-9M12 16l8 9"/></svg>
-          </div>
+          <img class="kaspa-mark" src="${kaspaMarkUrl}" alt="" aria-hidden="true" width="54" height="54" />
           <div class="balance-label">Solde</div>
           <div class="balance" id="balance" data-stale="false"><span class="amount" id="balance-amount">—</span> <span class="unit" id="balance-unit">KAS</span></div>
           <div class="balance-fiat" id="network-line">Réseau : —</div>
