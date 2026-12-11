@@ -46,3 +46,41 @@ export function clearLocks(walletKey) {
   for (const k of Object.keys(all)) if (k.endsWith(`|${walletKey}`)) delete all[k];
   localStorage.setItem(KEY, JSON.stringify(all));
 }
+
+// --- Vaults ---------------------------------------------------------------------------
+// Même principe : paramètres publics (clés publiques owner / recovery, délai, plafond de frais) et adresses.
+// Un wallet de récupération y enregistre aussi les vaults importés depuis une sauvegarde.
+
+const VAULT_KEY = 'kc.vaults.v1';
+
+function readVaults() {
+  try {
+    const v = JSON.parse(localStorage.getItem(VAULT_KEY) || '{}');
+    return v && typeof v === 'object' ? v : {};
+  } catch {
+    return {};
+  }
+}
+
+export function listVaults(walletKey, networkId) {
+  const list = readVaults()[bucket(walletKey, networkId)];
+  return Array.isArray(list) ? list : [];
+}
+
+export function saveVault(walletKey, networkId, vault) {
+  const all = readVaults();
+  const k = bucket(walletKey, networkId);
+  const list = Array.isArray(all[k]) ? all[k] : [];
+  const i = list.findIndex((v) => v.address === vault.address);
+  if (i >= 0) list[i] = { ...list[i], ...vault };
+  else list.push(vault);
+  all[k] = list;
+  localStorage.setItem(VAULT_KEY, JSON.stringify(all));
+}
+
+export function removeVault(walletKey, networkId, address) {
+  const all = readVaults();
+  const k = bucket(walletKey, networkId);
+  all[k] = (all[k] ?? []).filter((v) => v.address !== address);
+  localStorage.setItem(VAULT_KEY, JSON.stringify(all));
+}

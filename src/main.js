@@ -12,7 +12,9 @@ import { loadWallet, deleteWallet } from './wallet/wallet.js';
 import { AddressBook, clearAddressBook } from './wallet/addresses.js';
 import { createAddressesScreen } from './ui/addresses.js';
 import { createTimeLockUI, relative } from './ui/timelock.js';
-import { listLocks } from './covenants/registry.js';
+import { listLocks, listVaults } from './covenants/registry.js';
+import { createVaultUI, durationText } from './ui/vault.js';
+import { vaultState, daaToMs } from './covenants/vault.js';
 import { networkTime } from './covenants/timelock.js';
 import { formatKas, unitFor } from './wallet/balance.js';
 import { BalanceTracker } from './wallet/balance.js';
@@ -44,6 +46,15 @@ const shell = renderShell(app, {
     if (!book) return;
     if (!connection.isReady) { nodeScreen.open(); return; }
     timeLockUI.openCreate();
+  },
+  onNewVault: () => {
+    if (!book) return;
+    if (!connection.isReady) { nodeScreen.open(); return; }
+    vaultUI.openCreate();
+  },
+  onOpenVault: (addr) => {
+    const v = listVaults(address, settings.networkId).find((x) => x.address === addr);
+    if (v) vaultUI.openDetail(v);
   },
   onOpenLock: (addr) => {
     const lock = listLocks(address, settings.networkId).find((l) => l.address === addr);
@@ -121,20 +132,62 @@ const timeLockUI = createTimeLockUI(document.body, {
   },
 });
 
+const vaultUI = createVaultUI(document.body, {
+  connection,
+  getContext: () => ({ wallet, book, networkId: settings.networkId, address, balance: balance.state.sompi ?? 0n }),
+  onChanged: async ({ sent, plan, vaultOp } = {}) => {
+    if (sent?.finalTxId) {
+      recordSend({ networkId: plan.networkId, from: address, to: plan.to, amount: plan.received, fee: plan.fees, txid: sent.finalTxId });
+    }
+    if (sent?.usedChange && book && plan.change.address === book.changeAddress.address) await book.commitChange();
+    if (sent || vaultOp) { balance.refresh(); history.refreshSoon(4000); }
+    refreshLocks();
+    setTimeout(refreshLocks, 4000);
+  },
+});
+
+/** État des vaults enregistrés : au coffre, retrait en cours (alerte), délai restant. */
+async function vaultRows(rpc) {
+  const vaults = wallet && address ? listVaults(address, settings.networkId) : [];
+  const rows = [];
+  for (const v of vaults) {
+    const base = { ...v, kind: 'vault', noTotal: v.role === 'recovery' };
+    if (!rpc) { rows.push({ ...base, amount: null, stateText: 'Hors ligne' }); continue; }
+    try {
+      const st = await vaultState(rpc, v);
+      const total = st.vaulted.total + st.unvaulting.total;
+      let stateText;
+      let alert = false;
+      if (st.unvaulting.total > 0n) {
+        alert = true;
+        stateText = st.unvaulting.remainingDaa > 0
+          ? `Retrait en cours · finalisable dans ${durationText(daaToMs(st.unvaulting.remainingDaa))}`
+          : 'Retrait en cours · délai écoulé';
+      } else stateText = total > 0n ? 'Au coffre' : 'Vide';
+      rows.push({ ...base, amount: total, stateText, alert });
+    } catch { rows.push({ ...base, amount: null, stateText: '—' }); }
+  }
+  return rows;
+}
+
 /** Relit l'état des time-locks enregistrés (fonds sur chaque adresse de contrat, heure du réseau). */
 let locksSeq = 0;
 async function refreshLocks() {
   const seq = ++locksSeq;
   const locks = wallet && address ? listLocks(address, settings.networkId) : [];
   const fmt = { unit: unitFor(settings.networkId), format: (v) => formatKas(v), when: relative, now: Date.now() };
-  if (!locks.length || !connection.isReady) {
-    shell.setLocks(locks.map((l) => ({ ...l, amount: null, open: false })), fmt);
+  const hasVaults = wallet && address && listVaults(address, settings.networkId).length > 0;
+  if ((!locks.length && !hasVaults) || !connection.isReady) {
+    const vrows = hasVaults ? await vaultRows(null) : [];
+    if (seq !== locksSeq) return;
+    shell.setLocks([...vrows, ...locks.map((l) => ({ ...l, amount: null, open: false }))], fmt);
     return;
   }
   try {
     const rpc = connection.rpc;
     const now = await networkTime(rpc);
-    const { entries } = await rpc.getUtxosByAddresses(locks.map((l) => l.address));
+    const vrows = await vaultRows(rpc);
+    const { entries } = locks.length ? await rpc.getUtxosByAddresses(locks.map((l) => l.address)) : { entries: [] };
     const by = new Map();
     for (const e of entries) {
       const a = e.address?.toString?.() ?? String(e.address);
@@ -144,7 +197,8 @@ async function refreshLocks() {
     const rows = locks
       .map((l) => ({ ...l, amount: by.get(l.address) ?? 0n, open: now > l.unlockAt }))
       .sort((a, b) => (a.amount === 0n) - (b.amount === 0n) || a.unlockAt - b.unlockAt);
-    shell.setLocks(rows, { ...fmt, now });
+    const vsorted = vrows.sort((a, b) => (b.alert === true) - (a.alert === true) || (a.amount === 0n) - (b.amount === 0n));
+    shell.setLocks([...vsorted, ...rows], { ...fmt, now });
   } catch { /* état réseau indisponible : on réessaiera au prochain rafraîchissement */ }
 }
 setInterval(refreshLocks, 30_000);

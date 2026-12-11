@@ -1,0 +1,44 @@
+pragma silverscript ^0.1.0;
+
+// kCovenants — Vault avec clé de récupération (retrait en deux temps, avec délai d'opposition).
+//
+// Deux clés :
+//   - owner    : clé du wallet (adresse de réception n° 0), utilisée au quotidien ;
+//   - recovery : clé de récupération, idéalement celle d'un AUTRE wallet conservé à part.
+//
+// Un seul contrat, avec un état d'un octet : `unvaulting` (faux = « au coffre », vrai = « retrait en cours »).
+// Les deux phases partagent les mêmes paramètres ; seule la valeur de l'état change l'adresse P2SH.
+//
+// Règles de dépense :
+//   1. unvault  (clé owner, phase « au coffre » uniquement)
+//        Les fonds ne peuvent aller QUE vers ce même contrat en phase « retrait en cours » :
+//        la sortie de même index que l'entrée doit être le P2SH de ce contrat avec unvaulting = true,
+//        et recevoir au moins la valeur de l'entrée moins `maxFee`.
+//   2. complete (clé owner, phase « retrait en cours » uniquement)
+//        Seulement quand cette UTXO a au moins `delayDaa` de score DAA d'âge (verrou relatif, CSV).
+//        Destination libre.
+//   3. recover  (clé recovery, n'importe quelle phase, à tout moment)
+//        Destination libre : c'est la parade si la clé owner est volée (retrait en cours non désiré).
+//
+// Toute autre entrée est refusée (OP_RETURN généré par le compilateur pour un tag inconnu).
+contract RecoveryVault(pubkey owner, pubkey recovery, int delayDaa, int maxFee, bool initUnvaulting) {
+    bool unvaulting = initUnvaulting;
+
+    entry unvault(sig ownerSig) {
+        require(!unvaulting);
+        require(checkSig(ownerSig, owner));
+        int i = this.activeInputIndex;
+        require(tx.outputs[i].value >= tx.inputs[i].value - maxFee);
+        validateOutputState(i, State { unvaulting: true });
+    }
+
+    entry complete(sig ownerSig) {
+        require(unvaulting);
+        require(this.ageDaa >= delayDaa);
+        require(checkSig(ownerSig, owner));
+    }
+
+    entry recover(sig recoverySig) {
+        require(checkSig(recoverySig, recovery));
+    }
+}

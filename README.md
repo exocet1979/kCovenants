@@ -83,6 +83,47 @@ contract TimeLock(pubkey owner, temporal unlockAt) {
   | Mauvaise clé après l'échéance | refusé : `script ran, but verification failed` |
   | Bonne clé après l'échéance | accepté |
 
+## Covenants : vault avec clé de récupération
+
+Un **vault** protège des fonds contre le vol de la clé du wallet (`src/covenants/vault.sil`, Silverscript, un seul contrat à état) :
+
+```
+contract RecoveryVault(pubkey owner, pubkey recovery, int delayDaa, int maxFee, bool initUnvaulting) {
+    bool unvaulting = initUnvaulting;
+    entry unvault(sig ownerSig)  { !unvaulting ; signature owner ;
+                                   sortie i = ce contrat avec unvaulting = true, valeur ≥ entrée i − maxFee }
+    entry complete(sig ownerSig) { unvaulting ; this.ageDaa ≥ delayDaa ; signature owner }
+    entry recover(sig recoverySig) { signature recovery }
+}
+```
+
+- **Deux adresses, mêmes paramètres** : « au coffre » (`unvaulting = false`) et « retrait en cours » (`unvaulting = true`). Le bytecode des deux états ne diffère que par l'octet d'état ; l'app le vérifie à chaque compilation.
+- **Retrait en deux temps** : la clé du wallet (adresse de réception n° 0) lance le retrait, qui ne peut aller que vers le même contrat en phase « retrait en cours » (`validateOutputState`). Chaque entrée est appariée à la sortie de même index, ce qui empêche de détourner une partie des fonds quand plusieurs dépôts sont retirés ensemble. Après le délai d'opposition (verrou relatif `this.ageDaa`, CSV ; 10 DAA ≈ 1 s), elle finalise vers l'adresse de son choix.
+- **Récupération** : la clé de récupération, l'adresse de réception n° 0 d'un **autre** wallet, peut à tout moment déplacer les fonds des deux phases. C'est la parade si la clé du wallet est volée : le voleur doit lui aussi lancer un retrait et attendre le délai.
+- **Frais** : plafond de 0,01 KAS par entrée pour le lancement du retrait. Le minimum de testnet-10 est de 100 sompi/gramme, et une entrée de vault pèse environ 1 970 g, soit environ 0,002 KAS.
+- **Robustesse** : le lancement du retrait ignore les dépôts de moins de 0,1 KAS, pour qu'une poussière envoyée à l'adresse publique ne bloque pas les retraits. Chaque opération prend au plus 40 entrées, les plus grosses d'abord, dans un ordre déterministe. La récupération traite en priorité les fonds en retrait.
+- **Sauvegarde** : un JSON public (paramètres, adresses, source). Le wallet de récupération l'importe pour surveiller le vault (alerte « retrait en cours ») et récupérer les fonds. À l'import, l'app recompile le contrat et vérifie les deux adresses.
+- **Audit du bytecode** : tags de dispatch KCC-01 des trois entrées, contrôle de la taille des signatures (65 octets), lecture de l'état, `OP_CHECKSIG` avec la bonne clé dans chaque branche, contrôle de la valeur et du `scriptPubKey` P2SH du successeur (`OP_TXOUTPUTSPK`, BLAKE2b du redeem script avec le nouvel état), `OP_CHECKSEQUENCEVERIFY` borné à `[0, 2^32)`. Un tag inconnu mène à `OP_RETURN`.
+- **Tests sur testnet-10** (délai de 600 DAA) :
+
+  | Tentative | Résultat |
+  | --- | --- |
+  | Finaliser directement depuis le coffre | refusé : `script ran, but verification failed` |
+  | Lancer un retrait vers l'adresse d'un attaquant | refusé par le script |
+  | Lancer un retrait en détournant 1 TKAS vers une autre sortie | refusé par le script |
+  | Lancer un retrait avec des frais au-delà du plafond | refusé par le script |
+  | Lancer un retrait signé par la clé de récupération | refusé par le script |
+  | Récupérer avec la clé du wallet, ou avec une clé tierce | refusé par le script |
+  | Relancer un retrait depuis la phase « retrait » | refusé par le script |
+  | Finaliser avant le délai | refusé : `sequence locks conditions was not met` |
+  | Finaliser avec `sequence = 0` ou trop courte | refusé : `Unsatisfied lock time` (CSV) |
+  | Finaliser après le délai avec la clé de récupération, ou une clé tierce | refusé par le script |
+  | Lancer un retrait (1 entrée, puis 2 entrées dans la même transaction) | accepté |
+  | Récupérer pendant un retrait en cours | accepté |
+  | Récupérer depuis le coffre | accepté |
+  | Finaliser après le délai (2 entrées) | accepté |
+  | Interface : créer, lancer un retrait, finaliser après 10 min ; importer la sauvegarde dans le wallet de récupération (version falsifiée refusée), puis récupérer | accepté |
+
 ## Solde
 
 Le solde affiché est le total de toutes les adresses suivies du wallet (`src/wallet/balance.js`) :
