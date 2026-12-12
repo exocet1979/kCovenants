@@ -510,7 +510,7 @@ function download(vault, networkId) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function shortAddr(a) {
+export function shortAddr(a) {
   const [p, b] = String(a).split(':');
   return b ? `${p}:${b.slice(0, 8)}…${b.slice(-8)}` : a;
 }

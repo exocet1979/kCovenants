@@ -12,7 +12,9 @@ import { loadWallet, deleteWallet } from './wallet/wallet.js';
 import { AddressBook, clearAddressBook } from './wallet/addresses.js';
 import { createAddressesScreen } from './ui/addresses.js';
 import { createTimeLockUI, relative } from './ui/timelock.js';
-import { listLocks, listVaults } from './covenants/registry.js';
+import { listLocks, listVaults, listLimits } from './covenants/registry.js';
+import { createLimitUI, periodText } from './ui/limit.js';
+import { limitState } from './covenants/limit.js';
 import { createVaultUI, durationText } from './ui/vault.js';
 import { vaultState, daaToMs } from './covenants/vault.js';
 import { networkTime } from './covenants/timelock.js';
@@ -51,6 +53,15 @@ const shell = renderShell(app, {
     if (!book) return;
     if (!connection.isReady) { nodeScreen.open(); return; }
     vaultUI.openCreate();
+  },
+  onNewLimit: () => {
+    if (!book) return;
+    if (!connection.isReady) { nodeScreen.open(); return; }
+    limitUI.openCreate();
+  },
+  onOpenLimit: (addr) => {
+    const v = listLimits(address, settings.networkId).find((x) => x.address === addr);
+    if (v) limitUI.openDetail(v);
   },
   onOpenVault: (addr) => {
     const v = listVaults(address, settings.networkId).find((x) => x.address === addr);
@@ -146,6 +157,39 @@ const vaultUI = createVaultUI(document.body, {
   },
 });
 
+const limitUI = createLimitUI(document.body, {
+  connection,
+  getContext: () => ({ wallet, book, networkId: settings.networkId, address, balance: balance.state.sompi ?? 0n }),
+  onChanged: async ({ sent, plan, limitOp } = {}) => {
+    if (sent?.finalTxId) {
+      recordSend({ networkId: plan.networkId, from: address, to: plan.to, amount: plan.received, fee: plan.fees, txid: sent.finalTxId });
+    }
+    if (sent?.usedChange && book && plan.change.address === book.changeAddress.address) await book.commitChange();
+    if (sent || limitOp) { balance.refresh(); history.refreshSoon(4000); }
+    refreshLocks();
+    setTimeout(refreshLocks, 4000);
+  },
+});
+
+/** État des limites de dépense : total, disponible sur la période ou délai avant le prochain retrait. */
+async function limitRows(rpc) {
+  const limits = wallet && address ? listLimits(address, settings.networkId) : [];
+  const rows = [];
+  for (const v of limits) {
+    const base = { ...v, kind: 'limit', noTotal: v.role === 'recovery' };
+    if (!rpc) { rows.push({ ...base, amount: null, stateText: 'Hors ligne' }); continue; }
+    try {
+      const st = await limitState(rpc, v);
+      const unitTxt = unitFor(settings.networkId);
+      const stateText = st.total === 0n ? 'Vide'
+        : st.ready ? `${formatKas(st.allowance)} ${unitTxt} disponibles · max ${formatKas(BigInt(v.maxPerPeriod))} / ${periodText(v.periodDaa)}`
+          : `Prochain retrait ${relative(daaToMs(st.nextInDaa))}`;
+      rows.push({ ...base, amount: st.total, stateText });
+    } catch { rows.push({ ...base, amount: null, stateText: '—' }); }
+  }
+  return rows;
+}
+
 /** État des vaults enregistrés : au coffre, retrait en cours (alerte), délai restant. */
 async function vaultRows(rpc) {
   const vaults = wallet && address ? listVaults(address, settings.networkId) : [];
@@ -176,9 +220,9 @@ async function refreshLocks() {
   const seq = ++locksSeq;
   const locks = wallet && address ? listLocks(address, settings.networkId) : [];
   const fmt = { unit: unitFor(settings.networkId), format: (v) => formatKas(v), when: relative, now: Date.now() };
-  const hasVaults = wallet && address && listVaults(address, settings.networkId).length > 0;
+  const hasVaults = wallet && address && (listVaults(address, settings.networkId).length > 0 || listLimits(address, settings.networkId).length > 0);
   if ((!locks.length && !hasVaults) || !connection.isReady) {
-    const vrows = hasVaults ? await vaultRows(null) : [];
+    const vrows = hasVaults ? [...await vaultRows(null), ...await limitRows(null)] : [];
     if (seq !== locksSeq) return;
     shell.setLocks([...vrows, ...locks.map((l) => ({ ...l, amount: null, open: false }))], fmt);
     return;
@@ -187,6 +231,7 @@ async function refreshLocks() {
     const rpc = connection.rpc;
     const now = await networkTime(rpc);
     const vrows = await vaultRows(rpc);
+    const lrows = await limitRows(rpc);
     const { entries } = locks.length ? await rpc.getUtxosByAddresses(locks.map((l) => l.address)) : { entries: [] };
     const by = new Map();
     for (const e of entries) {
@@ -198,7 +243,7 @@ async function refreshLocks() {
       .map((l) => ({ ...l, amount: by.get(l.address) ?? 0n, open: now > l.unlockAt }))
       .sort((a, b) => (a.amount === 0n) - (b.amount === 0n) || a.unlockAt - b.unlockAt);
     const vsorted = vrows.sort((a, b) => (b.alert === true) - (a.alert === true) || (a.amount === 0n) - (b.amount === 0n));
-    shell.setLocks([...vsorted, ...rows], { ...fmt, now });
+    shell.setLocks([...vsorted, ...lrows, ...rows], { ...fmt, now });
   } catch { /* état réseau indisponible : on réessaiera au prochain rafraîchissement */ }
 }
 setInterval(refreshLocks, 30_000);

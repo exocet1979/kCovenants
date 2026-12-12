@@ -1,0 +1,36 @@
+pragma silverscript ^0.1.0;
+
+// kCovenants — Limite de dépense (plafond par période, avec clé de récupération).
+//
+// Deux clés :
+//   - owner    : clé du wallet (adresse de réception n° 0) ;
+//   - recovery : clé de récupération, celle d'un AUTRE wallet conservé à part.
+//
+// Règles de dépense :
+//   1. withdraw (clé owner)
+//        - l'UTXO dépensée doit avoir au moins `periodDaa` de score DAA d'âge (verrou relatif, CSV) :
+//          au plus un retrait par période et par UTXO, sans cumul des périodes non utilisées ;
+//        - au plus `maxPerPeriod` sompi quittent le contrat : si l'entrée vaut plus que le plafond, la sortie de
+//          même index doit revenir à CE contrat (même scriptPubKey) avec au moins (valeur − plafond).
+//          Le reste de la transaction (destination, frais) est libre et pris sur le montant retiré.
+//          Le reste renvoyé au contrat est une nouvelle UTXO : son âge repart de zéro.
+//   2. recover  (clé recovery)
+//        À tout moment, sans plafond, vers n'importe quelle destination (clé perdue ou volée).
+//
+// Toute autre entrée est refusée (OP_RETURN généré par le compilateur pour un tag inconnu).
+contract SpendingLimit(pubkey owner, pubkey recovery, int maxPerPeriod, int periodDaa) {
+    entry withdraw(sig ownerSig) {
+        require(this.ageDaa >= periodDaa);
+        require(checkSig(ownerSig, owner));
+        int i = this.activeInputIndex;
+        int remaining = tx.inputs[i].value - maxPerPeriod;
+        if (remaining > 0) {
+            require(tx.outputs[i].scriptPubKey == tx.inputs[i].scriptPubKey);
+            require(tx.outputs[i].value >= remaining);
+        }
+    }
+
+    entry recover(sig recoverySig) {
+        require(checkSig(recoverySig, recovery));
+    }
+}

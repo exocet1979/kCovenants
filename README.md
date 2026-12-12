@@ -124,6 +124,35 @@ contract RecoveryVault(pubkey owner, pubkey recovery, int delayDaa, int maxFee, 
   | Finaliser après le délai (2 entrées) | accepté |
   | Interface : créer, lancer un retrait, finaliser après 10 min ; importer la sauvegarde dans le wallet de récupération (version falsifiée refusée), puis récupérer | accepté |
 
+## Covenants : limite de dépense
+
+Contrat Silverscript [`src/covenants/limit.sil`](src/covenants/limit.sil) (`SpendingLimit`, sans état, 153 octets compilés), payé en P2SH et compilé dans le navigateur par le compilateur officiel.
+
+- **Dépense plafonnée** : la clé du wallet (adresse de réception n° 0) peut faire sortir au plus `maxPerPeriod`, frais compris, vers l'adresse de son choix. Si l'entrée dépasse le plafond, la sortie de même index doit revenir au même contrat (même `scriptPubKey`) avec au moins `valeur − plafond`.
+- **Une fois par période** : l'UTXO dépensée doit avoir au moins `periodDaa` d'âge (`this.ageDaa`, CSV). Le reste renvoyé au contrat est une nouvelle UTXO, dont l'âge repart de zéro : une période non utilisée ne se cumule pas.
+- **Récupération** : la clé de récupération, l'adresse de réception n° 0 d'un **autre** wallet, sort tous les fonds sans plafond et à tout moment. Si la clé du wallet est volée, le voleur ne peut prendre que le plafond d'une période.
+- **Plafond par dépôt** : chaque UTXO du contrat a son propre plafond. Un second dépôt ajoute donc un second plafond par période. La fiche affiche le nombre de dépôts séparés.
+- **Montants minimaux** : 0,2 KAS pour le plafond, le reste et le montant reçu. Au-dessous, la masse de stockage (KIP-9) rend les frais disproportionnés : sur testnet-10, à 100 sompi/g, un retrait de 0,5 TKAS avec reste coûte environ 0,02 TKAS.
+- **Sauvegarde** : un JSON public. Le wallet de récupération l'importe ; l'app recompile le contrat et vérifie l'adresse.
+- **Audit du bytecode** : tags de dispatch KCC-01 des deux entrées, contrôle de la taille des signatures (65 octets), `OP_CHECKSEQUENCEVERIFY` borné à `[0, 2^32)`, `OP_CHECKSIG` avec la bonne clé dans chaque branche. Si `valeur − plafond > 0`, la branche de retrait compare `OP_TXOUTPUTSPK(i)` à `OP_TXINPUTSPK(i)` et `OP_TXOUTPUTAMOUNT(i)` à `valeur − plafond`. Un tag inconnu mène à `OP_RETURN`.
+- **Tests sur testnet-10** (plafond de 0,5 TKAS, période de 600 DAA) :
+
+  | Tentative | Résultat |
+  | --- | --- |
+  | Retirer avant la fin de la période | refusé : `sequence locks conditions was not met` |
+  | Retirer 0,6 TKAS (plafond dépassé) | refusé : `script ran, but verification failed` |
+  | Envoyer le reste à une autre adresse que le contrat | refusé par le script |
+  | Renvoyer le reste au contrat, mais à un autre index de sortie | refusé par le script |
+  | Retirer avec la clé de récupération, ou avec une clé tierce | refusé par le script |
+  | Retirer avec `sequence` trop courte (contournement du verrou) | refusé : `Unsatisfied lock time` (CSV) |
+  | Récupérer avec la clé du wallet, ou avec une clé tierce | refusé par le script |
+  | Retirer de nouveau depuis le reste, dans la même période | refusé : `sequence locks conditions was not met` |
+  | Retirer le plafond vers une adresse tierce, reste au contrat | accepté |
+  | Retirer en entier un dépôt égal au plafond | accepté |
+  | Retirer de nouveau après la période | accepté |
+  | Récupérer un reste encore « jeune » (sans attendre la période) | accepté |
+  | Interface : créer, retirer après 10 min vers une adresse tierce ; importer la sauvegarde dans le wallet de récupération (version falsifiée refusée), puis récupérer | accepté |
+
 ## Solde
 
 Le solde affiché est le total de toutes les adresses suivies du wallet (`src/wallet/balance.js`) :

@@ -84,3 +84,41 @@ export function removeVault(walletKey, networkId, address) {
   all[k] = (all[k] ?? []).filter((v) => v.address !== address);
   localStorage.setItem(VAULT_KEY, JSON.stringify(all));
 }
+
+// --- Limites de dépense ------------------------------------------------------------------
+// Même principe que les vaults (paramètres publics et adresse ; un wallet de récupération y enregistre les
+// limites importées depuis une sauvegarde).
+
+const LIMIT_KEY = 'kc.limits.v1';
+
+function readLimits() {
+  try {
+    const v = JSON.parse(localStorage.getItem(LIMIT_KEY) || '{}');
+    return v && typeof v === 'object' ? v : {};
+  } catch {
+    return {};
+  }
+}
+
+export function listLimits(walletKey, networkId) {
+  const list = readLimits()[bucket(walletKey, networkId)];
+  return Array.isArray(list) ? list : [];
+}
+
+export function saveLimit(walletKey, networkId, limit) {
+  const all = readLimits();
+  const k = bucket(walletKey, networkId);
+  const list = Array.isArray(all[k]) ? all[k] : [];
+  const i = list.findIndex((v) => v.address === limit.address);
+  if (i >= 0) list[i] = { ...list[i], ...limit };
+  else list.push(limit);
+  all[k] = list;
+  localStorage.setItem(LIMIT_KEY, JSON.stringify(all));
+}
+
+export function removeLimit(walletKey, networkId, address) {
+  const all = readLimits();
+  const k = bucket(walletKey, networkId);
+  all[k] = (all[k] ?? []).filter((v) => v.address !== address);
+  localStorage.setItem(LIMIT_KEY, JSON.stringify(all));
+}

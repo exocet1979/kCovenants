@@ -4,3 +4,6 @@ dist/
 .env*
 .claude/settings.local.json
 tools/silverscript-wasm/target/
+
+# Clés de test testnet jetables (jamais commitées, jamais dans le build)
+*.local.json
