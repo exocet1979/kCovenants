@@ -26,7 +26,7 @@ Parcours en 5 étapes (menu « Créer un wallet » de l'accueil) :
 4. mot de passe (10 caractères minimum, robustesse contrôlée) ;
 5. récapitulatif et confirmation explicite.
 
-Stockage local (`localStorage`, clé `kc.wallet.v1`) :
+Stockage local (`localStorage`, clé `kc.wallets.v2`), pour chaque wallet :
 - phrase **chiffrée** : AES-256-GCM, clé PBKDF2-SHA256 à 600 000 itérations, sel et IV aléatoires (`src/wallet/vault-crypto.js`). Après chiffrement, l'app vérifie qu'elle peut déchiffrer la phrase avant d'écrire quoi que ce soit ;
 - clé publique étendue du compte (`kpub`, chemin `m/44'/111111'/0'`) : publique, elle sert à dériver les adresses de réception sans mot de passe.
 
@@ -35,6 +35,15 @@ Jamais stockés ni journalisés : la phrase en clair, le seed, le xprv et les cl
 Limite connue : en JavaScript, une chaîne ne peut pas être effacée de la mémoire de façon garantie. La phrase n'existe donc en mémoire que pendant le parcours de création.
 
 Un wallet se supprime depuis le menu ; il faut taper « SUPPRIMER » pour confirmer.
+
+## Plusieurs wallets
+
+- L'appareil peut contenir jusqu'à 20 wallets ; un seul est **actif**. Touchez le nom du wallet en haut de l'écran (ou menu → « Wallets ») pour passer de l'un à l'autre, en créer un ou en importer un, et renommer le wallet actif.
+- Chaque wallet a sa propre phrase chiffrée et **son propre mot de passe**. Le changement de wallet ne déchiffre rien et ne demande pas de mot de passe ; la signature, elle, demande celui du wallet actif. Le mot de passe d'un autre wallet est refusé, et chaque clé dérivée est vérifiée contre l'adresse attendue avant de signer.
+- Les adresses, les covenants (time-locks, vaults, limites) et l'historique sont rangés par wallet : changer de wallet change le solde, la liste des covenants et l'historique affichés.
+- Un même wallet (même phrase) ne peut pas être ajouté deux fois.
+- La suppression ne concerne que le wallet actif ; le suivant de la liste devient actif.
+- Migration : un wallet enregistré par une version précédente (`kc.wallet.v1`) est repris automatiquement dans la liste au premier chargement, puis l'ancienne clé est retirée.
 
 ## Import de wallet
 

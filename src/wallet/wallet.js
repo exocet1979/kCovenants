@@ -1,6 +1,9 @@
 // Création et stockage local d'un wallet HD Kaspa (BIP39 + BIP32, chemin m/44'/111111'/0').
 //
-// Stocké sur l'appareil (localStorage) :
+// Plusieurs wallets par appareil, dont un seul est actif : toutes les opérations (adresses, signature) portent sur
+// le wallet actif. Chaque wallet a sa propre phrase et son propre mot de passe.
+//
+// Stocké sur l'appareil (localStorage, clé kc.wallets.v2 = { active, list }) pour chaque wallet :
 //   - la phrase de récupération CHIFFRÉE (voir vault-crypto.js) ;
 //   - la clé publique étendue du compte (kpub) : publique, sert à dériver les adresses sans mot de passe.
 // Jamais stocké, affiché hors de l'étape de sauvegarde, ni journalisé : phrase en clair, seed, xprv, clés privées.
@@ -8,7 +11,9 @@
 import { loadKaspa } from '../node/kaspa.js';
 import { encryptSecret, decryptSecret } from './vault-crypto.js';
 
-const KEY = 'kc.wallet.v1';
+const LEGACY_KEY = 'kc.wallet.v1'; // un seul wallet (versions précédentes) : migré automatiquement
+const KEY = 'kc.wallets.v2';
+export const MAX_WALLETS = 20;
 export const ACCOUNT_INDEX = 0n;
 export const DERIVATION_PATH = "m/44'/111111'/0'";
 
@@ -90,11 +95,14 @@ export async function receiveAddress(wallet, networkId, index = 0) {
  * puis enregistre le wallet. Rien n'est écrit si une étape échoue.
  */
 export async function createWallet({ phrase, password, name, wordCount, origin = 'created' }) {
-  if (loadWallet()) throw new Error('Un wallet existe déjà sur cet appareil.');
   const clean = normalizePhrase(phrase);
   if (!(await isValidMnemonic(clean))) throw new Error('Phrase de récupération invalide.');
 
   const accountXpub = await deriveAccountXpub(clean);
+  const store = readStore();
+  const dup = store.list.find((w) => w.accountXpub === accountXpub);
+  if (dup) throw new Error(`Ce wallet est déjà sur cet appareil (« ${dup.name} »).`);
+  if (store.list.length >= MAX_WALLETS) throw new Error(`${MAX_WALLETS} wallets au maximum sur cet appareil.`);
   const vault = await encryptSecret(clean, password);
 
   // Contrôle aller-retour : le coffre doit se rouvrir avec ce mot de passe et redonner la même phrase.
@@ -103,7 +111,8 @@ export async function createWallet({ phrase, password, name, wordCount, origin =
 
   const wallet = {
     version: 1,
-    name: name || 'Portefeuille principal',
+    id: newId(),
+    name: (name || defaultName(store.list.length)).slice(0, 40),
     createdAt: new Date().toISOString(),
     wordCount,
     origin, // 'created' | 'imported'
@@ -111,7 +120,12 @@ export async function createWallet({ phrase, password, name, wordCount, origin =
     accountXpub,
     vault,
   };
-  localStorage.setItem(KEY, JSON.stringify(wallet));
+  // Relu juste avant l'écriture : le chiffrement a pris du temps.
+  const fresh = readStore();
+  if (fresh.list.some((w) => w.accountXpub === accountXpub)) throw new Error('Ce wallet est déjà sur cet appareil.');
+  fresh.list.push(wallet);
+  fresh.active = wallet.id;
+  writeStore(fresh);
   // Demande au navigateur de ne pas effacer ce stockage sous pression d'espace (best effort).
   try { await navigator.storage?.persist?.(); } catch { /* ignore */ }
   return publicView(wallet);
@@ -195,21 +209,83 @@ export async function withKeys(password, { networkId, entries }, fn) {
   }
 }
 
+/** Wallet actif (vue publique, sans la phrase chiffrée), ou null. */
 export function loadWallet() {
   const w = readRaw();
   return w ? publicView(w) : null;
 }
 
-export function deleteWallet() {
-  localStorage.removeItem(KEY);
+/** Tous les wallets de l'appareil (vues publiques), avec `active` pour le wallet actif. */
+export function listWallets() {
+  const { active, list } = readStore();
+  return list.map((w) => ({ ...publicView(w), active: w.id === active }));
+}
+
+/** Rend `id` actif. Aucun secret n'est déchiffré : le changement de wallet ne demande pas de mot de passe. */
+export function setActiveWallet(id) {
+  const store = readStore();
+  if (!store.list.some((w) => w.id === id)) throw new Error('Wallet introuvable.');
+  store.active = id;
+  writeStore(store);
+  return loadWallet();
+}
+
+export function renameWallet(id, name) {
+  const clean = String(name ?? '').trim().slice(0, 40);
+  if (!clean) throw new Error('Nom vide.');
+  const store = readStore();
+  const w = store.list.find((x) => x.id === id);
+  if (!w) throw new Error('Wallet introuvable.');
+  w.name = clean;
+  writeStore(store);
+}
+
+/** Supprime un wallet (par défaut, l'actif). Le suivant de la liste devient actif. */
+export function deleteWallet(id = readStore().active) {
+  const store = readStore();
+  store.list = store.list.filter((w) => w.id !== id);
+  if (store.active === id) store.active = store.list[0]?.id ?? null;
+  writeStore(store);
 }
 
 function readRaw() {
-  try {
-    const w = JSON.parse(localStorage.getItem(KEY) || 'null');
-    if (w && w.version === 1 && typeof w.accountXpub === 'string' && w.vault) return w;
-  } catch { /* ignore */ }
-  return null;
+  const { active, list } = readStore();
+  return list.find((w) => w.id === active) ?? null;
+}
+
+const isValidRaw = (w) => w && w.version === 1 && typeof w.accountXpub === 'string' && w.vault && typeof w.id === 'string';
+
+function readStore() {
+  let store = null;
+  try { store = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { /* ignore */ }
+  if (!store || !Array.isArray(store.list)) store = migrateLegacy();
+  const list = store.list.filter(isValidRaw);
+  const active = list.some((w) => w.id === store.active) ? store.active : (list[0]?.id ?? null);
+  return { active, list };
+}
+
+function writeStore(store) {
+  localStorage.setItem(KEY, JSON.stringify({ active: store.active, list: store.list }));
+}
+
+/** Ancien format (un seul wallet sous kc.wallet.v1) → liste. L'ancienne clé n'est retirée qu'après l'écriture. */
+function migrateLegacy() {
+  let old = null;
+  try { old = JSON.parse(localStorage.getItem(LEGACY_KEY) || 'null'); } catch { /* ignore */ }
+  if (!(old && old.version === 1 && typeof old.accountXpub === 'string' && old.vault)) return { active: null, list: [] };
+  const w = { ...old, id: old.id ?? newId() };
+  const store = { active: w.id, list: [w] };
+  writeStore(store);
+  localStorage.removeItem(LEGACY_KEY);
+  return store;
+}
+
+function newId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function defaultName(n) {
+  return n === 0 ? 'Portefeuille principal' : `Wallet ${n + 1}`;
 }
 
 // Vue sans le coffre chiffré, pour l'interface.

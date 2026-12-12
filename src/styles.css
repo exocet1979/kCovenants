@@ -40,8 +40,12 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
   display: grid; place-items: center; cursor: pointer; color: var(--text);
 }
 .icon-btn:hover { background: var(--surface-2); }
-.account { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-.account-name { font-weight: 600; }
+.account { flex: 1; display: flex; flex-direction: column; align-items: flex-start; min-width: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; padding: 4px 8px; margin: -4px -8px; border-radius: 10px; cursor: pointer; }
+.account:hover { background: var(--surface-2); }
+.account-name { font-weight: 600; display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
+.account-name #account-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-name .chev { width: 16px; height: 16px; flex: none; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.account-sub { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .account-sub { font-size: 12px; color: var(--muted); }
 
 .net-chip {
@@ -141,11 +145,11 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .form { display: flex; flex-direction: column; gap: 16px; }
 .field { display: flex; flex-direction: column; gap: 8px; font-size: 13px; color: var(--muted); }
 .field > span { font-weight: 600; color: var(--text); }
-.field select, .field input[type="text"] {
+.field select, .field input[type="text"], .field input:not([type]) {
   font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line);
   border-radius: 12px; padding: 12px; outline: none;
 }
-.field select:focus, .field input[type="text"]:focus { border-color: var(--accent); }
+.field select:focus, .field input[type="text"]:focus, .field input:not([type]):focus { border-color: var(--accent); }
 .hint { color: var(--muted); font-size: 12px; }
 
 .segmented { display: grid; grid-template-columns: 1fr 1fr; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 4px; }
@@ -377,3 +381,12 @@ details.source pre { white-space: pre-wrap; background: var(--surface-2); paddin
 .vf-recover { grid-column: 1 / -1; text-align: center; font-size: 12px; color: var(--accent); padding: 6px 8px; border: 1px dashed rgba(73, 234, 203, 0.4); border-radius: 10px; margin-top: 4px; }
 .lock-row[data-alert="1"] .lock-ico { background: rgba(255, 107, 107, 0.16); }
 .lock-row[data-alert="1"] .tx-sub { color: var(--warn); }
+
+/* Liste des wallets */
+.wallet-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.wallet-row { display: flex; align-items: center; gap: 12px; padding: 10px 6px; border: 0; background: none; color: inherit; width: 100%; text-align: left; cursor: pointer; border-radius: 10px; }
+.wallet-row:hover { background: var(--surface-2); }
+.wallet-row[aria-current="true"] { background: rgba(73, 234, 203, 0.08); }
+.wallet-ico { width: 36px; height: 36px; flex: none; border-radius: 50%; display: grid; place-items: center; font-weight: 700; background: var(--surface-2); }
+.wallet-row[aria-current="true"] .wallet-ico { background: rgba(73, 234, 203, 0.18); color: var(--accent, #49eacb); }
+.wallet-check { width: 20px; text-align: center; color: var(--accent, #49eacb); font-weight: 700; }

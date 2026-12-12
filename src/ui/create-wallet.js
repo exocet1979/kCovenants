@@ -4,7 +4,7 @@
 //
 // La phrase n'existe qu'en mémoire pendant ce parcours. Elle est retirée du DOM dès qu'on quitte l'étape 2,
 // et la variable est effacée à la fin ou à l'annulation. Elle n'est jamais copiée, journalisée ni stockée en clair.
-import { generateMnemonic, createWallet, DERIVATION_PATH } from '../wallet/wallet.js';
+import { generateMnemonic, createWallet, listWallets, DERIVATION_PATH } from '../wallet/wallet.js';
 import { escapeHtml } from './status.js';
 import { renderPasswordStep } from './password-step.js';
 
@@ -224,7 +224,7 @@ export function createWalletFlow(root, { onCreated }) {
         </dl>
         <label class="field">
           <span>Nom du wallet</span>
-          <input type="text" data-name value="Portefeuille principal" maxlength="40" />
+          <input type="text" data-name value="${listWallets().length ? `Wallet ${listWallets().length + 1}` : 'Portefeuille principal'}" maxlength="40" />
         </label>
         <label class="checks single"><input type="checkbox" data-ack /> <span>Je confirme la création de ce wallet.</span></label>
         <div class="inline-error" data-err hidden></div>

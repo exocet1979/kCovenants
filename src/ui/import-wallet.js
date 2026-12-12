@@ -266,7 +266,7 @@ export function createImportFlow(root, { connection, getNetworkId, onImported })
           origin: 'imported',
         });
         if (wallet.accountXpub !== preview.accountXpub) {
-          deleteWallet();
+          deleteWallet(wallet.id);
           throw new Error('Incohérence de dérivation : import annulé.');
         }
         busy = false;

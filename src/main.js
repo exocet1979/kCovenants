@@ -8,7 +8,8 @@ import { createReceiveScreen } from './ui/receive.js';
 import { createMenu } from './ui/menu.js';
 import { createSendScreen } from './ui/send.js';
 import { loadSettings, saveSettings } from './settings.js';
-import { loadWallet, deleteWallet } from './wallet/wallet.js';
+import { loadWallet, deleteWallet, listWallets, setActiveWallet } from './wallet/wallet.js';
+import { createWalletsScreen } from './ui/wallets.js';
 import { AddressBook, clearAddressBook } from './wallet/addresses.js';
 import { createAddressesScreen } from './ui/addresses.js';
 import { createTimeLockUI, relative } from './ui/timelock.js';
@@ -42,6 +43,7 @@ const shell = renderShell(app, {
   onOpenNode: () => nodeScreen.open(),
   onConnect: () => connect(),
   onCreateWallet: () => walletFlow.open(),
+  onOpenWallets: () => walletsScreen.open(),
   onImportWallet: () => importFlow.open(),
   onReceive: () => { if (book) receive.open({ entry: book.currentReceive, networkId: settings.networkId }); },
   onNewTimeLock: () => {
@@ -105,6 +107,14 @@ const importFlow = createImportFlow(document.body, {
   connection,
   getNetworkId: () => settings.networkId,
   onImported: (w) => { wallet = w; refreshWallet(); },
+});
+
+const walletsScreen = createWalletsScreen(document.body, {
+  getNetworkId: () => settings.networkId,
+  onSwitch: (id) => { wallet = setActiveWallet(id); refreshWallet(); },
+  onCreate: () => walletFlow.open(),
+  onImport: () => importFlow.open(),
+  onRenamed: () => { wallet = loadWallet(); shell.setWallet(wallet, address); menu.setWallet(wallet, listWallets().length); },
 });
 
 const newAddress = () => book.newReceiveAddress();
@@ -253,7 +263,9 @@ const menu = createMenu(document.body, {
   onOpenNode: () => nodeScreen.open(),
   // Le registre des time-locks (données publiques) est conservé : après réimport de la phrase,
   // les contrats en cours réapparaissent.
-  onDeleteWallet: () => { if (wallet) clearAddressBook(wallet); deleteWallet(); wallet = null; refreshWallet(); },
+  onOpenWallets: () => walletsScreen.open(),
+  // Supprime le wallet actif ; le suivant de la liste (s'il y en a) devient actif.
+  onDeleteWallet: () => { if (!wallet) return; clearAddressBook(wallet); deleteWallet(wallet.id); wallet = loadWallet(); refreshWallet(); },
   onToggleIndexer: (enabled) => {
     settings.historyIndexer = enabled;
     saveSettings(settings);
@@ -262,12 +274,23 @@ const menu = createMenu(document.body, {
   },
 });
 
+let walletSeq = 0;
 async function refreshWallet() {
-  book = wallet ? await new AddressBook(wallet, settings.networkId).init() : null;
+  const seq = ++walletSeq;
+  // Changement de wallet ou de réseau : l'ancien carnet ne doit plus rien déclencher, ni rester affiché.
+  book?.removeEventListener('change', onBookChange);
+  book = null;
+  address = null;
+  lastSompi = null;
+  shell.setWallet(wallet, null);
+  const next = wallet ? await new AddressBook(wallet, settings.networkId).init() : null;
+  if (seq !== walletSeq) return; // un autre changement a eu lieu entre-temps
+  book = next;
+  discovered = null;
   address = book ? book.cache.receive[0] : null;
   if (book) book.addEventListener('change', onBookChange);
   shell.setWallet(wallet, address);
-  menu.setWallet(wallet);
+  menu.setWallet(wallet, listWallets().length);
   await onBookChange();
   refreshLocks();
   if (connection.isReady) discover();
@@ -347,7 +370,7 @@ connection.addEventListener('change', (e) => {
 shell.update(connection.state);
 nodeScreen.update(connection.state);
 shell.setWallet(wallet, null);
-menu.setWallet(wallet);
+menu.setWallet(wallet, listWallets().length);
 menu.setIndexer(settings.historyIndexer, indexerHost(settings.networkId));
 refreshWallet();
 

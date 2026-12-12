@@ -1,7 +1,7 @@
 // Tiroir latéral de réglages (comme le menu de Kaspium).
 import { escapeHtml } from './status.js';
 
-export function createMenu(root, { onOpenNode, onDeleteWallet, onToggleIndexer }) {
+export function createMenu(root, { onOpenNode, onOpenWallets, onDeleteWallet, onToggleIndexer }) {
   const el = document.createElement('div');
   el.className = 'drawer';
   el.hidden = true;
@@ -14,6 +14,7 @@ export function createMenu(root, { onOpenNode, onDeleteWallet, onToggleIndexer }
         </button>
       </div>
       <div class="drawer-wallet" data-wallet></div>
+      <button class="drawer-item" data-wallets>Wallets <small class="muted" data-wallets-count></small></button>
       <button class="drawer-item" data-node>Nœud et réseau</button>
       <label class="drawer-item toggle">
         <span>
@@ -22,11 +23,11 @@ export function createMenu(root, { onOpenNode, onDeleteWallet, onToggleIndexer }
         </span>
         <input type="checkbox" role="switch" data-indexer />
       </label>
-      <button class="drawer-item danger" data-delete hidden>Supprimer le wallet de cet appareil</button>
+      <button class="drawer-item danger" data-delete hidden>Supprimer ce wallet de cet appareil</button>
 
       <section class="card danger-card" data-confirm hidden>
-        <strong>Supprimer le wallet ?</strong>
-        <p>La phrase chiffrée sera effacée de cet appareil. <strong>Sans votre phrase de récupération papier, les fonds seront définitivement perdus.</strong></p>
+        <strong>Supprimer le wallet « <span data-del-name></span> » ?</strong>
+        <p>Les autres wallets de l’appareil ne sont pas touchés. La phrase chiffrée de celui-ci sera effacée de cet appareil. <strong>Sans votre phrase de récupération papier, les fonds seront définitivement perdus.</strong></p>
         <label class="field"><span>Tapez SUPPRIMER pour confirmer</span>
           <input type="text" data-typed autocomplete="off" spellcheck="false" /></label>
         <div class="btn-row">
@@ -44,6 +45,7 @@ export function createMenu(root, { onOpenNode, onDeleteWallet, onToggleIndexer }
   $('[data-close]').addEventListener('click', close);
   el.addEventListener('click', (e) => { if (e.target === el) close(); });
   $('[data-node]').addEventListener('click', () => { close(); onOpenNode(); });
+  $('[data-wallets]').addEventListener('click', () => { close(); onOpenWallets(); });
   $('[data-delete]').addEventListener('click', () => { $('[data-confirm]').hidden = false; $('[data-typed]').focus(); });
   $('[data-cancel]').addEventListener('click', resetConfirm);
   $('[data-typed]').addEventListener('input', (e) => { $('[data-do]').disabled = e.target.value !== 'SUPPRIMER'; });
@@ -58,8 +60,10 @@ export function createMenu(root, { onOpenNode, onDeleteWallet, onToggleIndexer }
         ? `Votre adresse est envoyée à ${host ?? 'l’indexeur'} pour lire l’historique complet.`
         : 'Désactivé : seuls les envois faits depuis cette app sont listés.';
     },
-    setWallet(wallet) {
+    setWallet(wallet, count = wallet ? 1 : 0) {
       $('[data-delete]').hidden = !wallet;
+      $('[data-del-name]').textContent = wallet?.name ?? '';
+      $('[data-wallets-count]').textContent = count ? `(${count})` : '';
       $('[data-wallet]').innerHTML = wallet
         ? `<span class="muted">Wallet</span><strong>${escapeHtml(wallet.name)}</strong><span class="muted small">Créé le ${new Date(wallet.createdAt).toLocaleDateString('fr-FR')}</span>`
         : '<span class="muted">Aucun wallet sur cet appareil</span>';

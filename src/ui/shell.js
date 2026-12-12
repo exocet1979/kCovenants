@@ -14,15 +14,15 @@ const ICONS = {
   node: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><circle cx="5" cy="5" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="m7 7 3 3M17 7l-3 3M7 17l3-3M17 17l-3-3"/></svg>',
 };
 
-export function renderShell(root, { onOpenMenu, onOpenNode, onConnect, onCreateWallet, onImportWallet, onReceive, onSend, onRefreshBalance, onOpenAddresses, onNewTimeLock, onOpenLock, onNewVault, onOpenVault, onNewLimit, onOpenLimit }) {
+export function renderShell(root, { onOpenMenu, onOpenNode, onConnect, onCreateWallet, onImportWallet, onReceive, onSend, onRefreshBalance, onOpenAddresses, onNewTimeLock, onOpenLock, onNewVault, onOpenVault, onNewLimit, onOpenLimit, onOpenWallets }) {
   root.innerHTML = `
     <div class="device">
       <header class="topbar">
         <button class="icon-btn" id="menu-btn" title="Réglages" aria-label="Réglages">${ICONS.menu}</button>
-        <div class="account">
-          <span class="account-name" id="account-name">kCovenants</span>
+        <button class="account" id="account-btn" title="Changer de wallet" aria-label="Changer de wallet">
+          <span class="account-name"><span id="account-name">kCovenants</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></span>
           <span class="account-sub mono" id="account-sub">Aucun wallet configuré</span>
-        </div>
+        </button>
         <button class="net-chip" id="net-chip" data-tone="off" title="État du nœud">
           <span class="dot"></span><span class="net-label">Hors ligne</span>
         </button>
@@ -114,6 +114,7 @@ export function renderShell(root, { onOpenMenu, onOpenNode, onConnect, onCreateW
 
   const $ = (sel) => root.querySelector(sel);
   $('#menu-btn').addEventListener('click', onOpenMenu);
+  $('#account-btn').addEventListener('click', () => onOpenWallets?.());
   $('#create-wallet').addEventListener('click', onCreateWallet);
   $('#import-wallet').addEventListener('click', onImportWallet);
   $('#receive-btn').addEventListener('click', onReceive);
