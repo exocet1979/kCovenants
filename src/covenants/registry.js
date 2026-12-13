@@ -122,3 +122,40 @@ export function removeLimit(walletKey, networkId, address) {
   all[k] = (all[k] ?? []).filter((v) => v.address !== address);
   localStorage.setItem(LIMIT_KEY, JSON.stringify(all));
 }
+
+// --- Listes blanches -----------------------------------------------------------------------
+// Même principe que les vaults et les limites (paramètres publics et adresse).
+
+const WHITELIST_KEY = 'kc.whitelists.v1';
+
+function readWhitelists() {
+  try {
+    const v = JSON.parse(localStorage.getItem(WHITELIST_KEY) || '{}');
+    return v && typeof v === 'object' ? v : {};
+  } catch {
+    return {};
+  }
+}
+
+export function listWhitelists(walletKey, networkId) {
+  const list = readWhitelists()[bucket(walletKey, networkId)];
+  return Array.isArray(list) ? list : [];
+}
+
+export function saveWhitelist(walletKey, networkId, wl) {
+  const all = readWhitelists();
+  const k = bucket(walletKey, networkId);
+  const list = Array.isArray(all[k]) ? all[k] : [];
+  const i = list.findIndex((v) => v.address === wl.address);
+  if (i >= 0) list[i] = { ...list[i], ...wl };
+  else list.push(wl);
+  all[k] = list;
+  localStorage.setItem(WHITELIST_KEY, JSON.stringify(all));
+}
+
+export function removeWhitelist(walletKey, networkId, address) {
+  const all = readWhitelists();
+  const k = bucket(walletKey, networkId);
+  all[k] = (all[k] ?? []).filter((v) => v.address !== address);
+  localStorage.setItem(WHITELIST_KEY, JSON.stringify(all));
+}

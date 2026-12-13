@@ -13,7 +13,9 @@ import { createWalletsScreen } from './ui/wallets.js';
 import { AddressBook, clearAddressBook } from './wallet/addresses.js';
 import { createAddressesScreen } from './ui/addresses.js';
 import { createTimeLockUI, relative } from './ui/timelock.js';
-import { listLocks, listVaults, listLimits } from './covenants/registry.js';
+import { listLocks, listVaults, listLimits, listWhitelists } from './covenants/registry.js';
+import { createWhitelistUI } from './ui/whitelist.js';
+import { whitelistState } from './covenants/whitelist.js';
 import { createLimitUI, periodText } from './ui/limit.js';
 import { limitState } from './covenants/limit.js';
 import { createVaultUI, durationText } from './ui/vault.js';
@@ -64,6 +66,15 @@ const shell = renderShell(app, {
   onOpenLimit: (addr) => {
     const v = listLimits(address, settings.networkId).find((x) => x.address === addr);
     if (v) limitUI.openDetail(v);
+  },
+  onNewWhitelist: () => {
+    if (!book) return;
+    if (!connection.isReady) { nodeScreen.open(); return; }
+    whitelistUI.openCreate();
+  },
+  onOpenWhitelist: (addr) => {
+    const v = listWhitelists(address, settings.networkId).find((x) => x.address === addr);
+    if (v) whitelistUI.openDetail(v);
   },
   onOpenVault: (addr) => {
     const v = listVaults(address, settings.networkId).find((x) => x.address === addr);
@@ -181,6 +192,38 @@ const limitUI = createLimitUI(document.body, {
   },
 });
 
+const whitelistUI = createWhitelistUI(document.body, {
+  connection,
+  getContext: () => ({ wallet, book, networkId: settings.networkId, address, balance: balance.state.sompi ?? 0n }),
+  onChanged: async ({ sent, plan, whitelistOp } = {}) => {
+    if (sent?.finalTxId) {
+      recordSend({ networkId: plan.networkId, from: address, to: plan.to, amount: plan.received, fee: plan.fees, txid: sent.finalTxId });
+    }
+    if (sent?.usedChange && book && plan.change.address === book.changeAddress.address) await book.commitChange();
+    if (sent || whitelistOp) { balance.refresh(); history.refreshSoon(4000); }
+    refreshLocks();
+    setTimeout(refreshLocks, 4000);
+  },
+});
+
+/** État des listes blanches : total et destinations. */
+async function whitelistRows(rpc) {
+  const list = wallet && address ? listWhitelists(address, settings.networkId) : [];
+  const rows = [];
+  for (const v of list) {
+    const base = { ...v, kind: 'whitelist', noTotal: v.role === 'recovery' };
+    if (!rpc) { rows.push({ ...base, amount: null, stateText: 'Hors ligne' }); continue; }
+    try {
+      const st = await whitelistState(rpc, v);
+      const n = v.allowed.length;
+      const names = v.allowed.map((d) => d.label).filter(Boolean).join(', ');
+      const stateText = st.total === 0n ? 'Vide' : `${n} destination${n > 1 ? 's' : ''} autorisée${n > 1 ? 's' : ''}${names ? ` · ${names}` : ''}`;
+      rows.push({ ...base, amount: st.total, stateText });
+    } catch { rows.push({ ...base, amount: null, stateText: '—' }); }
+  }
+  return rows;
+}
+
 /** État des limites de dépense : total, disponible sur la période ou délai avant le prochain retrait. */
 async function limitRows(rpc) {
   const limits = wallet && address ? listLimits(address, settings.networkId) : [];
@@ -230,9 +273,10 @@ async function refreshLocks() {
   const seq = ++locksSeq;
   const locks = wallet && address ? listLocks(address, settings.networkId) : [];
   const fmt = { unit: unitFor(settings.networkId), format: (v) => formatKas(v), when: relative, now: Date.now() };
-  const hasVaults = wallet && address && (listVaults(address, settings.networkId).length > 0 || listLimits(address, settings.networkId).length > 0);
+  const hasVaults = wallet && address && (listVaults(address, settings.networkId).length > 0 || listLimits(address, settings.networkId).length > 0
+    || listWhitelists(address, settings.networkId).length > 0);
   if ((!locks.length && !hasVaults) || !connection.isReady) {
-    const vrows = hasVaults ? [...await vaultRows(null), ...await limitRows(null)] : [];
+    const vrows = hasVaults ? [...await vaultRows(null), ...await limitRows(null), ...await whitelistRows(null)] : [];
     if (seq !== locksSeq) return;
     shell.setLocks([...vrows, ...locks.map((l) => ({ ...l, amount: null, open: false }))], fmt);
     return;
@@ -242,6 +286,7 @@ async function refreshLocks() {
     const now = await networkTime(rpc);
     const vrows = await vaultRows(rpc);
     const lrows = await limitRows(rpc);
+    const wrows = await whitelistRows(rpc);
     const { entries } = locks.length ? await rpc.getUtxosByAddresses(locks.map((l) => l.address)) : { entries: [] };
     const by = new Map();
     for (const e of entries) {
@@ -253,7 +298,7 @@ async function refreshLocks() {
       .map((l) => ({ ...l, amount: by.get(l.address) ?? 0n, open: now > l.unlockAt }))
       .sort((a, b) => (a.amount === 0n) - (b.amount === 0n) || a.unlockAt - b.unlockAt);
     const vsorted = vrows.sort((a, b) => (b.alert === true) - (a.alert === true) || (a.amount === 0n) - (b.amount === 0n));
-    shell.setLocks([...vsorted, ...lrows, ...rows], { ...fmt, now });
+    shell.setLocks([...vsorted, ...lrows, ...wrows, ...rows], { ...fmt, now });
   } catch { /* état réseau indisponible : on réessaiera au prochain rafraîchissement */ }
 }
 setInterval(refreshLocks, 30_000);

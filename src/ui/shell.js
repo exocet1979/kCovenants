@@ -14,7 +14,7 @@ const ICONS = {
   node: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><circle cx="5" cy="5" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="m7 7 3 3M17 7l-3 3M7 17l3-3M17 17l-3-3"/></svg>',
 };
 
-export function renderShell(root, { onOpenMenu, onOpenNode, onConnect, onCreateWallet, onImportWallet, onReceive, onSend, onRefreshBalance, onOpenAddresses, onNewTimeLock, onOpenLock, onNewVault, onOpenVault, onNewLimit, onOpenLimit, onOpenWallets }) {
+export function renderShell(root, { onOpenMenu, onOpenNode, onConnect, onCreateWallet, onImportWallet, onReceive, onSend, onRefreshBalance, onOpenAddresses, onNewTimeLock, onOpenLock, onNewVault, onOpenVault, onNewLimit, onOpenLimit, onNewWhitelist, onOpenWhitelist, onOpenWallets }) {
   root.innerHTML = `
     <div class="device">
       <header class="topbar">
@@ -83,6 +83,7 @@ export function renderShell(root, { onOpenMenu, onOpenNode, onConnect, onCreateW
             <span class="head-actions">
               <button class="btn btn-ghost btn-sm" id="new-vault" disabled>+ Vault</button>
               <button class="btn btn-ghost btn-sm" id="new-limit" disabled>+ Limite</button>
+              <button class="btn btn-ghost btn-sm" id="new-whitelist" disabled>+ Liste blanche</button>
               <button class="btn btn-ghost btn-sm" id="new-timelock" disabled>+ Time-lock</button>
             </span>
           </div>
@@ -90,7 +91,7 @@ export function renderShell(root, { onOpenMenu, onOpenNode, onConnect, onCreateW
             <div class="empty">
               <span class="empty-icon">${ICONS.shield}</span>
               <p>Protégez des fonds avec un <strong>vault</strong> (retrait différé + clé de récupération) ou verrouillez-les
-                jusqu’à une date avec un <strong>time-lock</strong>, ou plafonnez vos dépenses avec une <strong>limite</strong>. L’héritage arrive ensuite.</p>
+                jusqu’à une date avec un <strong>time-lock</strong>, plafonnez vos dépenses avec une <strong>limite</strong>, ou n’autorisez que quelques destinations avec une <strong>liste blanche</strong>. L’héritage arrive ensuite.</p>
             </div>
           </div>
         </section>
@@ -122,11 +123,13 @@ export function renderShell(root, { onOpenMenu, onOpenNode, onConnect, onCreateW
   $('#new-timelock').addEventListener('click', () => onNewTimeLock?.());
   $('#new-vault').addEventListener('click', () => onNewVault?.());
   $('#new-limit').addEventListener('click', () => onNewLimit?.());
+  $('#new-whitelist').addEventListener('click', () => onNewWhitelist?.());
   $('#cov-list').addEventListener('click', (e) => {
     const row = e.target.closest('[data-lock]');
     if (!row) return;
     if (row.dataset.kind === 'vault') onOpenVault?.(row.dataset.lock);
     else if (row.dataset.kind === 'limit') onOpenLimit?.(row.dataset.lock);
+    else if (row.dataset.kind === 'whitelist') onOpenWhitelist?.(row.dataset.lock);
     else onOpenLock?.(row.dataset.lock);
   });
   $('#addr-summary').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpenAddresses?.(); } });
@@ -179,6 +182,7 @@ export function renderShell(root, { onOpenMenu, onOpenNode, onConnect, onCreateW
       $('#new-timelock').disabled = !wallet;
       $('#new-vault').disabled = !wallet;
       $('#new-limit').disabled = !wallet;
+      $('#new-whitelist').disabled = !wallet;
     },
     /** rows : [{ address, unlockAt, amount (sompi|null), open, status }] */
     setLocks(rows, { unit, now, format, when }) {
@@ -198,6 +202,13 @@ export function renderShell(root, { onOpenMenu, onOpenNode, onConnect, onCreateW
           return `<li><button class="lock-row" data-kind="vault" data-lock="${escapeHtml(r.address)}" data-open="${r.alert ? 0 : 1}" ${r.alert ? 'data-alert="1"' : ''}>
           <span class="lock-ico">${r.alert ? '⚠️' : '🏦'}</span>
           <span class="tx-main"><span class="tx-label">Vault${r.role === 'recovery' ? ' · récupération' : ''}</span><span class="tx-sub">${escapeHtml(r.stateText ?? '—')}</span></span>
+          <span class="tx-amount">${r.amount == null ? '—' : format(r.amount)} <small>${unit}</small></span>
+        </button></li>`;
+        }
+        if (r.kind === 'whitelist') {
+          return `<li><button class="lock-row" data-kind="whitelist" data-lock="${escapeHtml(r.address)}" data-open="1">
+          <span class="lock-ico">📋</span>
+          <span class="tx-main"><span class="tx-label">Liste blanche${r.role === 'recovery' ? ' · récupération' : ''}</span><span class="tx-sub">${escapeHtml(r.stateText ?? '—')}</span></span>
           <span class="tx-amount">${r.amount == null ? '—' : format(r.amount)} <small>${unit}</small></span>
         </button></li>`;
         }

@@ -162,6 +162,35 @@ Contrat Silverscript [`src/covenants/limit.sil`](src/covenants/limit.sil) (`Spen
   | Récupérer un reste encore « jeune » (sans attendre la période) | accepté |
   | Interface : créer, retirer après 10 min vers une adresse tierce ; importer la sauvegarde dans le wallet de récupération (version falsifiée refusée), puis récupérer | accepté |
 
+## Covenants : liste blanche
+
+Contrat Silverscript [`src/covenants/whitelist.sil`](src/covenants/whitelist.sil) (`Whitelist`, sans état, environ 1 000 octets compilés), payé en P2SH et compilé dans le navigateur par le compilateur officiel.
+
+- **Destinations fixées à la création** : de 1 à 3 adresses (P2PK Schnorr, P2PK ECDSA ou P2SH), inscrites dans le contrat sous forme de `scriptPubKey` complets. Un emplacement inutilisé reprend la première destination. Chaque destination peut porter un nom, stocké localement : il n'entre pas dans le contrat.
+- **Paiement** (clé du wallet) : chaque sortie de la transaction doit aller vers une destination autorisée ou revenir au contrat (rendu). La transaction compte au plus 8 entrées et 4 sorties ; ces bornes sont vérifiées explicitement avant les boucles `for`. Il n'y a ni plafond de montant ni délai.
+- **Frais plafonnés** : total des sorties ≥ total des entrées − `maxFee`. Le plafond est de 0,05 KAS sur mainnet et de 0,5 TKAS sur testnet, où le minimum est de 100 sompi/g. Sans ce contrôle, la clé du wallet pourrait brûler les fonds en frais.
+- **Récupération** : la clé de récupération, l'adresse de réception n° 0 d'un **autre** wallet, sort tous les fonds vers n'importe quelle adresse, à tout moment. C'est aussi la seule façon de changer la liste : récupérer les fonds, puis recréer une liste.
+- **Protections de l'interface** : une destination ou une clé de récupération qui appartient au wallet lui-même est refusée, car le voleur de la clé pourrait y envoyer les fonds puis les dépenser librement.
+- **Limite connue** : un voleur de la clé du wallet peut enchaîner des paiements vers le contrat lui-même, chacun coûtant jusqu'à `maxFee`. Ces frais vont aux mineurs, pas à lui. La clé de récupération sert alors à retirer le reste.
+- **Sauvegarde** : un JSON public. Le wallet de récupération l'importe ; l'app vérifie chaque destination (adresse et `scriptPubKey`), recompile le contrat et vérifie l'adresse.
+- **Audit du bytecode** : tags de dispatch KCC-01 des deux entrées ; contrôle de la taille des signatures (65 octets) ; `OP_CHECKSIG` avec la bonne clé dans chaque branche ; `OP_TXINPUTCOUNT ≤ 8` et `OP_TXOUTPUTCOUNT ≤ 4`. Les 4 itérations de sorties comparent chacune `OP_TXOUTPUTSPK(k)` au script du contrat (`OP_TXINPUTSPK` de l'entrée active) et aux 3 destinations, puis additionnent `OP_TXOUTPUTAMOUNT`. Les 8 itérations d'entrées additionnent `OP_TXINPUTAMOUNT`. La comparaison finale porte sur `maxFee`. Un tag inconnu mène à `OP_RETURN`.
+- **Tests sur testnet-10** (destinations : une adresse P2PK et une adresse P2SH ; contrat de test avec un plafond de frais de 0,1 TKAS, puis l'interface avec le plafond définitif de 0,5 TKAS) :
+
+  | Tentative | Résultat |
+  | --- | --- |
+  | Payer une adresse hors liste | refusé : `script ran, but verification failed` |
+  | Payer une destination, rendu vers une adresse hors liste | refusé par le script |
+  | Frais au-delà du plafond (fonds brûlés en frais) | refusé par le script |
+  | Payer avec la clé de récupération, ou avec une clé tierce | refusé par le script |
+  | Transaction à 5 sorties (au-delà de la borne) | refusé par le script |
+  | Récupérer avec la clé du wallet, ou avec une clé tierce | refusé par le script |
+  | Deux entrées du contrat, la seconde sortie vers une adresse hors liste | refusé par le script |
+  | Payer une destination P2PK avec deux entrées, rendu au contrat | accepté |
+  | Payer une destination P2SH, rendu au contrat | accepté |
+  | « Tout envoyer » (deux dépôts, sans rendu) | accepté |
+  | Récupérer avec la clé de récupération | accepté |
+  | Interface : créer (destination ou clé de récupération du wallet lui-même refusée), payer une destination ; importer la sauvegarde dans le wallet de récupération (deux versions falsifiées refusées), puis récupérer | accepté |
+
 ## Solde
 
 Le solde affiché est le total de toutes les adresses suivies du wallet (`src/wallet/balance.js`) :

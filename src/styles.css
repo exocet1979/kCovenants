@@ -372,7 +372,19 @@ details.source pre { white-space: pre-wrap; background: var(--surface-2); paddin
 .cov-total { font-size: 12px; color: var(--muted); margin-top: 6px; }
 
 /* Covenants · vault */
-.head-actions { display: inline-flex; gap: 6px; }
+.head-actions { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.list-head:has(.head-actions) { gap: 10px; align-items: flex-start; }
+
+/* Liste blanche */
+.wl-dest { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 6px; margin-bottom: 6px; }
+@media (max-width: 480px) { .wl-dest { grid-template-columns: 1fr; padding-bottom: 6px; border-bottom: 1px solid var(--line); } }
+.wl-list { margin: 10px 0; padding-left: 22px; display: grid; gap: 6px; }
+.wl-list li span { display: block; word-break: break-all; color: var(--muted); }
+.wl-choices { display: grid; gap: 6px; }
+.wl-choice { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; }
+.wl-choice:has(input:checked) { border-color: var(--accent); background: var(--surface-2); }
+.wl-choice span { display: grid; min-width: 0; }
+.wl-choice small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
 .vault-flow { display: grid; grid-template-columns: auto 1fr auto 1fr auto; align-items: center; gap: 6px; margin: 6px 0 4px; }
 .vf-step { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 20px; text-align: center; }
 .vf-step small { font-size: 11px; color: var(--muted); line-height: 1.2; }

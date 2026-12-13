@@ -1,0 +1,54 @@
+pragma silverscript ^0.1.0;
+
+// kCovenants — Liste blanche (destinations autorisées, avec clé de récupération).
+//
+// Deux clés :
+//   - owner    : clé du wallet (adresse de réception n° 0) ;
+//   - recovery : clé de récupération, celle d'un AUTRE wallet conservé à part.
+//
+// Paramètres : jusqu'à trois destinations autorisées, données par leur scriptPubKey complet
+// (2 octets de version + script : P2PK Schnorr, P2PK ECDSA ou P2SH). Un emplacement inutilisé
+// reprend la première destination. maxFee plafonne les frais de la transaction (en sompi).
+//
+// Règles de dépense :
+//   1. pay (clé owner)
+//        - au plus 8 entrées et 4 sorties dans la transaction (bornes vérifiées explicitement) ;
+//        - CHAQUE sortie va soit vers une destination autorisée, soit revient à CE contrat (rendu) ;
+//        - total des sorties >= total des entrées − maxFee : la clé du wallet ne peut pas brûler
+//          les fonds en frais au-delà de ce plafond.
+//      Une clé volée ne peut donc envoyer les fonds que vers les destinations autorisées.
+//      Limite connue : un voleur de la clé owner peut enchaîner des paiements « vers le contrat
+//      lui-même » qui coûtent chacun jusqu'à maxFee de frais (perdus au profit des mineurs, pas
+//      gagnés par lui). La clé recovery sert alors à retirer rapidement le reste.
+//   2. recover (clé recovery)
+//        À tout moment, sans restriction de destination (clé perdue ou volée, liste à changer).
+//
+// Toute autre entrée est refusée (OP_RETURN généré par le compilateur pour un tag inconnu).
+contract Whitelist(pubkey owner, pubkey recovery, byte[] allowedA, byte[] allowedB, byte[] allowedC, int maxFee) {
+    int constant MAX_INPUTS = 8;
+    int constant MAX_OUTPUTS = 4;
+
+    entry pay(sig ownerSig) {
+        require(checkSig(ownerSig, owner));
+        int nIn = tx.inputs.length;
+        int nOut = tx.outputs.length;
+        require(nIn <= MAX_INPUTS);
+        require(nOut <= MAX_OUTPUTS);
+        byte[] self = this.activeScriptPubKey;
+        int totalOut = 0;
+        for (k, 0, nOut, MAX_OUTPUTS) {
+            byte[] spk = tx.outputs[k].scriptPubKey;
+            require(spk == self || spk == allowedA || spk == allowedB || spk == allowedC);
+            totalOut = totalOut + tx.outputs[k].value;
+        }
+        int totalIn = 0;
+        for (j, 0, nIn, MAX_INPUTS) {
+            totalIn = totalIn + tx.inputs[j].value;
+        }
+        require(totalOut >= totalIn - maxFee);
+    }
+
+    entry recover(sig recoverySig) {
+        require(checkSig(recoverySig, recovery));
+    }
+}
