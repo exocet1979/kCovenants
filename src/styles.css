@@ -372,8 +372,10 @@ details.source pre { white-space: pre-wrap; background: var(--surface-2); paddin
 .cov-total { font-size: 12px; color: var(--muted); margin-top: 6px; }
 
 /* Covenants · vault */
-.head-actions { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
-.list-head:has(.head-actions) { gap: 10px; align-items: flex-start; }
+/* Boutons de création empilés sous le titre de la section */
+.list-head:has(.head-actions) { flex-direction: column; align-items: stretch; gap: 10px; }
+.head-actions { display: flex; flex-direction: column; gap: 6px; }
+.head-actions .btn { width: 100%; text-align: left; justify-content: flex-start; }
 
 /* Liste blanche */
 .wl-dest { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 6px; margin-bottom: 6px; }
