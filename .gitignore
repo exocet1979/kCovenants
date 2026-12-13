@@ -7,3 +7,20 @@ tools/silverscript-wasm/target/
 
 # Clés de test testnet jetables (jamais commitées, jamais dans le build)
 *.local.json
+
+# Clés, certificats et identifiants
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+.npmrc
+
+# Sauvegardes de covenants téléchargées depuis l'app (clés publiques et adresses des contrats)
+kcovenants-*.json
+
+# Système et journaux
+.DS_Store
+Thumbs.db
+*.log
