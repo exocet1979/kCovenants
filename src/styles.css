@@ -390,3 +390,15 @@ details.source pre { white-space: pre-wrap; background: var(--surface-2); paddin
 .wallet-ico { width: 36px; height: 36px; flex: none; border-radius: 50%; display: grid; place-items: center; font-weight: 700; background: var(--surface-2); }
 .wallet-row[aria-current="true"] .wallet-ico { background: rgba(73, 234, 203, 0.18); color: var(--accent, #49eacb); }
 .wallet-check { width: 20px; text-align: center; color: var(--accent, #49eacb); font-weight: 700; }
+
+/* Sauvegarde de covenant : dossier / email */
+.backup-actions { display: flex; flex-direction: column; gap: 10px; }
+.btn-row.wrap { flex-wrap: wrap; }
+.backup-mail { display: flex; flex-direction: column; gap: 8px; }
+.backup-mail .btn { align-self: flex-start; }
+.field input[type="email"] {
+  font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line);
+  border-radius: 12px; padding: 12px; outline: none;
+}
+.field input[type="email"]:focus { border-color: var(--accent); }
+.hint.err { color: var(--err); }

@@ -13,6 +13,7 @@ import { saveLimit, removeLimit } from '../covenants/registry.js';
 import { relative } from './timelock.js';
 import { durationText, shortAddr } from './vault.js';
 import { escapeHtml } from './status.js';
+import { backupActionsHtml, bindBackupActions } from './backup-file.js';
 
 const PERIODS = [
   { id: '10m', label: '10 min', ms: 10 * 60_000, hint: 'pour tester' },
@@ -198,7 +199,7 @@ export function createLimitUI(root, { connection, getContext, onChanged }) {
         <strong>Sauvegarde de la limite</strong>
         <p class="muted small">Indispensable : <strong>importez ce fichier dans le wallet de récupération</strong> (« + Limite »
           → « Importer une sauvegarde »), sinon il ne pourra pas récupérer les fonds. Gardez-en une copie. Elle ne contient aucun secret.</p>
-        <button type="button" class="btn btn-ghost btn-sm" data-dl>Télécharger la sauvegarde (.json)</button>
+        ${backupActionsHtml({ compact: true })}
       </section>
       <form class="card form" data-form autocomplete="off">
         <label class="checks single"><input type="checkbox" name="ack" required />
@@ -214,7 +215,7 @@ export function createLimitUI(root, { connection, getContext, onChanged }) {
     const fm = body.querySelector('[data-form]');
     const btn = fm.querySelector('button[type="submit"]');
     fm.ack.addEventListener('change', () => { btn.disabled = !fm.ack.checked; });
-    body.querySelector('[data-dl]').addEventListener('click', () => download(limit, plan.networkId));
+    bindBackup(body, limit, plan.networkId);
     fm.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (busy || !fm.ack.checked) return;
@@ -234,11 +235,11 @@ export function createLimitUI(root, { connection, getContext, onChanged }) {
             <div class="done-icon">🧮</div>
             <strong>${formatKas(plan.received)} ${u} sous limite</strong>
             <p class="muted">Dernière étape : importez la sauvegarde dans le <strong>wallet de récupération</strong>.</p>
-            <button class="btn btn-ghost btn-block" data-dl>Télécharger la sauvegarde (.json)</button>
+            ${backupActionsHtml()}
             <div class="field"><span class="muted">Transaction</span><div class="address mono small">${escapeHtml(res.finalTxId)}</div></div>
             <button class="btn btn-primary btn-block" data-close>Terminé</button>
           </section>`, close);
-        body.querySelector('[data-dl]').addEventListener('click', () => download(limit, c.networkId));
+        bindBackup(body, limit, c.networkId);
         body.querySelector('[data-close]').addEventListener('click', close);
       } catch (ex) {
         busy = false;
@@ -357,12 +358,11 @@ export function createLimitUI(root, { connection, getContext, onChanged }) {
         </dl>
         ${error ? `<div class="inline-error">${escapeHtml(error)}</div>` : ''}
         <details class="source"><summary>Voir le contrat Silverscript</summary><pre class="mono small">${escapeHtml(LIMIT_SOURCE)}</pre></details>
-        <div class="btn-row">
-          <button class="btn btn-ghost btn-sm" data-dl>Sauvegarde (.json)</button>
-        </div>
+        <strong class="small">Sauvegarde (.json)</strong>
+        ${backupActionsHtml({ compact: true })}
       </section>
       ${actions}`, close);
-    body.querySelector('[data-dl]').addEventListener('click', () => download(limit, c.networkId));
+    bindBackup(body, limit, c.networkId);
     body.querySelector('[data-op="recover"]')?.addEventListener('click', (e) => startRecover(limit, e.target));
     const wf = body.querySelector('[data-wform]');
     if (wf) {
@@ -504,14 +504,10 @@ function flowHtml(max = 'plafond', per = 'période') {
     </div>`;
 }
 
-function download(limit, networkId) {
-  const blob = new Blob([backupJson(limit, networkId)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `kcovenants-limite-${limit.address.split(':')[1].slice(0, 10)}.json`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+function backupFilename(limit) {
+  return `kcovenants-limite-${limit.address.split(':')[1].slice(0, 10)}.json`;
+}
+
+function bindBackup(root, limit, networkId) {
+  bindBackupActions(root, { json: () => backupJson(limit, networkId), filename: backupFilename(limit), label: 'limite de dépense' });
 }

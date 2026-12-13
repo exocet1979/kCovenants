@@ -11,6 +11,7 @@ import {
 import { saveVault, removeVault } from '../covenants/registry.js';
 import { longDate, relative } from './timelock.js';
 import { escapeHtml } from './status.js';
+import { backupActionsHtml, bindBackupActions } from './backup-file.js';
 
 const DELAYS = [
   { id: '10m', label: '10 min', ms: 10 * 60_000, hint: 'pour tester' },
@@ -184,7 +185,7 @@ export function createVaultUI(root, { connection, getContext, onChanged }) {
         <p class="muted small">Indispensable : <strong>importez ce fichier dans le wallet de récupération</strong> (bouton « + Vault »
           → « Importer une sauvegarde »), sinon il ne pourra ni surveiller ni récupérer les fonds. Gardez-en aussi une copie :
           avec la phrase, elle permet de retrouver le vault si ce navigateur est effacé. Elle ne contient aucun secret.</p>
-        <button type="button" class="btn btn-ghost btn-sm" data-dl>Télécharger la sauvegarde (.json)</button>
+        ${backupActionsHtml({ compact: true })}
       </section>
       <form class="card form" data-form autocomplete="off">
         <label class="checks single"><input type="checkbox" name="ack" required />
@@ -200,7 +201,7 @@ export function createVaultUI(root, { connection, getContext, onChanged }) {
     const fm = body.querySelector('[data-form]');
     const btn = fm.querySelector('button[type="submit"]');
     fm.ack.addEventListener('change', () => { btn.disabled = !fm.ack.checked; });
-    body.querySelector('[data-dl]').addEventListener('click', () => download(vault, plan.networkId));
+    bindBackup(body, vault, plan.networkId);
     fm.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (busy || !fm.ack.checked) return;
@@ -239,11 +240,11 @@ export function createVaultUI(root, { connection, getContext, onChanged }) {
         <strong>${formatKas(BigInt(vault.amount))} ${unit()} au coffre</strong>
         <p class="muted">Dernière étape : importez la sauvegarde dans le <strong>wallet de récupération</strong>, pour qu’il
           puisse surveiller et protéger ce vault.</p>
-        <button class="btn btn-ghost btn-block" data-dl>Télécharger la sauvegarde (.json)</button>
+        ${backupActionsHtml()}
         <div class="field"><span class="muted">Transaction</span><div class="address mono small">${escapeHtml(res.finalTxId)}</div></div>
         <button class="btn btn-primary btn-block" data-close>Terminé</button>
       </section>`, close);
-    body.querySelector('[data-dl]').addEventListener('click', () => download(vault, ctx().networkId));
+    bindBackup(body, vault, ctx().networkId);
     body.querySelector('[data-close]').addEventListener('click', close);
   }
 
@@ -348,13 +349,12 @@ export function createVaultUI(root, { connection, getContext, onChanged }) {
         </dl>
         ${error ? `<div class="inline-error">${escapeHtml(error)}</div>` : ''}
         <details class="source"><summary>Voir le contrat Silverscript</summary><pre class="mono small">${escapeHtml(VAULT_SOURCE)}</pre></details>
-        <div class="btn-row">
-          <button class="btn btn-ghost btn-sm" data-dl>Sauvegarde (.json)</button>
-          ${role === 'owner' ? '<button class="btn btn-ghost btn-sm" data-copy>Copier l’adresse de dépôt</button>' : ''}
-        </div>
+        <strong class="small">Sauvegarde (.json)</strong>
+        ${backupActionsHtml({ compact: true })}
+        ${role === 'owner' ? '<button class="btn btn-ghost btn-sm" data-copy>Copier l’adresse de dépôt</button>' : ''}
       </section>
       ${actions}`, close);
-    body.querySelector('[data-dl]').addEventListener('click', () => download(vault, c.networkId));
+    bindBackup(body, vault, c.networkId);
     body.querySelector('[data-copy]')?.addEventListener('click', async (e) => {
       try { await navigator.clipboard.writeText(vault.address); e.target.textContent = 'Copiée ✓'; } catch { e.target.textContent = 'Échec'; }
     });
@@ -498,16 +498,12 @@ export function durationText(ms) {
   return `${Math.round(h / 24)} jours`;
 }
 
-function download(vault, networkId) {
-  const blob = new Blob([backupJson(vault, networkId)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `kcovenants-vault-${vault.address.split(':')[1].slice(0, 10)}.json`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+function backupFilename(vault) {
+  return `kcovenants-vault-${vault.address.split(':')[1].slice(0, 10)}.json`;
+}
+
+function bindBackup(root, vault, networkId) {
+  bindBackupActions(root, { json: () => backupJson(vault, networkId), filename: backupFilename(vault), label: 'vault' });
 }
 
 export function shortAddr(a) {
