@@ -43,9 +43,11 @@ export function bindBackupActions(root, { json, filename, label }) {
   box.querySelector('[data-bk-save]').addEventListener('click', async () => {
     try {
       const how = await saveToFolder(json(), filename);
-      say(how === 'picker' ? `Enregistrée : ${filename}` : `Téléchargée : ${filename} (dossier de téléchargement du navigateur).`);
+      say(how === 'picker' ? `Enregistrée : ${filename}`
+        : how === 'share' ? `Si vous avez choisi « Enregistrer dans Fichiers », la sauvegarde ${filename} est dans le dossier choisi.`
+        : `Téléchargée : ${filename} (dossier de téléchargement du navigateur).`);
     } catch (ex) {
-      if (ex?.name === 'AbortError') return;
+      if (ex?.name === 'AbortError') { say(''); return; }
       say(`Échec de l’enregistrement : ${ex?.message || ex}`, true);
     }
   });
@@ -88,8 +90,19 @@ export function bindBackupActions(root, { json, filename, label }) {
   });
 }
 
-/** Enregistre via le sélecteur de dossier quand il existe ; sinon téléchargement classique. */
+/**
+ * Enregistre via le sélecteur de dossier quand il existe (Chrome/Edge ordinateur) ; sur iPhone/iPad,
+ * via la feuille de partage (« Enregistrer dans Fichiers » → choix du dossier), car Safari et l'app
+ * installée sur l'écran d'accueil affichent le JSON au lieu de le télécharger ; sinon téléchargement.
+ */
 export async function saveToFolder(text, filename, { download = false } = {}) {
+  if (!download && isAppleMobile()) {
+    const file = new File([text], filename, { type: 'application/json' });
+    if (navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ files: [file] }); // doit suivre directement le geste : aucun await avant
+      return 'share';
+    }
+  }
   if (!download && typeof window.showSaveFilePicker === 'function') {
     const handle = await window.showSaveFilePicker({
       id: 'kcovenants-backups',
@@ -101,7 +114,8 @@ export async function saveToFolder(text, filename, { download = false } = {}) {
     await w.close();
     return 'picker';
   }
-  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  // octet-stream : force un vrai téléchargement plutôt qu'un affichage du JSON dans l'onglet.
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/octet-stream' }));
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
@@ -110,6 +124,12 @@ export async function saveToFolder(text, filename, { download = false } = {}) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   return 'download';
+}
+
+function isAppleMobile() {
+  const ua = navigator.userAgent || '';
+  // iPadOS se présente comme un Mac : on le reconnaît à l'écran tactile.
+  return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
 }
 
 function copyText(t) {
