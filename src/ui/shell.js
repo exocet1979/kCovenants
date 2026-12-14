@@ -1,5 +1,5 @@
-// Écran d'accueil du wallet, inspiré de la mise en page de Kaspium :
-// barre supérieure, carte de solde, actions Envoyer / Recevoir, liste des transactions.
+// Coquille de l'app : barre supérieure, quatre vues (Accueil, Covenants, Activité, Réglages)
+// et barre de navigation en bas (thumb-first, Material 3 Expressive).
 import { Status } from '../node/connection.js';
 import { STATUS_META, formatInt, escapeHtml } from './status.js';
 import { BalanceStatus, formatKas, unitFor } from '../wallet/balance.js';
@@ -7,19 +7,37 @@ import { formatUsd, formatUnitPrice, sompiToUsd } from '../wallet/price.js';
 import kaspaMarkUrl from '../assets/kaspa-mark.svg?url';
 
 const ICONS = {
-  menu: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg>',
   send: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg>',
   receive: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 7 7 17M15 17H7V9"/></svg>',
   shield: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 9.5 4-1.2 7-5 7-9.5V6l-7-3z"/><path d="m9 12 2 2 4-4"/></svg>',
   list: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.2"/><circle cx="4.5" cy="12" r="1.2"/><circle cx="4.5" cy="18" r="1.2"/></svg>',
   node: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><circle cx="5" cy="5" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="m7 7 3 3M17 7l-3 3M7 17l3-3M17 17l-3-3"/></svg>',
+  home: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 5l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5h-5v5H5a1 1 0 0 1-1-1z"/></svg>',
+  activity: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>',
+  settings: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
 };
 
-export function renderShell(root, { onOpenMenu, onOpenNode, onConnect, onCreateWallet, onImportWallet, onReceive, onSend, onRefreshBalance, onOpenAddresses, onNewTimeLock, onOpenLock, onNewVault, onOpenVault, onNewLimit, onOpenLimit, onNewWhitelist, onOpenWhitelist, onNewDeadman, onOpenDeadman, onOpenWallets }) {
+// Types de covenants proposés à la création (ordre d'affichage des tuiles).
+const COVENANT_TILES = [
+  { id: 'new-vault', kind: 'vault', ico: '🏦', name: 'Vault', desc: 'Retrait différé, avec une clé de récupération pour annuler un vol.' },
+  { id: 'new-limit', kind: 'limit', ico: '🧮', name: 'Limite', desc: 'Un plafond de dépense par période.' },
+  { id: 'new-whitelist', kind: 'whitelist', ico: '📋', name: 'Liste blanche', desc: 'Seulement vers 1 à 3 adresses choisies.' },
+  { id: 'new-deadman', kind: 'deadman', ico: '⏳', name: 'Dead man switch', desc: 'Transmis à un proche après inactivité.' },
+  { id: 'new-timelock', kind: 'timelock', ico: '🔒', name: 'Time-lock', desc: 'Bloqué jusqu’à une date.' },
+];
+
+const VIEWS = [
+  { id: 'home', label: 'Accueil', icon: ICONS.home },
+  { id: 'covenants', label: 'Covenants', icon: ICONS.shield },
+  { id: 'activity', label: 'Activité', icon: ICONS.activity },
+  { id: 'settings', label: 'Réglages', icon: ICONS.settings },
+];
+
+export function renderShell(root, { onOpenNode, onConnect, onCreateWallet, onImportWallet, onReceive, onSend, onRefreshBalance, onOpenAddresses, onNewTimeLock, onOpenLock, onNewVault, onOpenVault, onNewLimit, onOpenLimit, onNewWhitelist, onOpenWhitelist, onNewDeadman, onOpenDeadman, onOpenWallets }) {
   root.innerHTML = `
     <div class="device">
       <header class="topbar">
-        <button class="icon-btn" id="menu-btn" title="Réglages" aria-label="Réglages">${ICONS.menu}</button>
+        <img class="brand-mark" src="${kaspaMarkUrl}" alt="Kaspa" width="36" height="36" />
         <button class="account" id="account-btn" title="Changer de wallet" aria-label="Changer de wallet">
           <span class="account-name"><span id="account-name">kCovenants</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></span>
           <span class="account-sub mono" id="account-sub">Aucun wallet configuré</span>
@@ -30,95 +48,155 @@ export function renderShell(root, { onOpenMenu, onOpenNode, onConnect, onCreateW
       </header>
 
       <main class="home">
-        <section class="balance-card">
-          <img class="kaspa-mark" src="${kaspaMarkUrl}" alt="" aria-hidden="true" width="54" height="54" />
-          <div class="balance-label">Solde</div>
-          <div class="balance" id="balance" data-stale="false"><span class="amount" id="balance-amount">—</span> <span class="unit" id="balance-unit">KAS</span></div>
-          <div class="balance-usd" id="balance-usd" hidden></div>
-          <div class="balance-fiat" id="network-line">Réseau : —</div>
-          <div class="kas-price" id="kas-price" hidden></div>
-          <div class="balance-status" id="balance-status" hidden>
-            <span id="balance-status-text"></span>
-            <button class="link-btn" id="balance-refresh" hidden>Actualiser</button>
-          </div>
-        </section>
+        <!-- Accueil -->
+        <section class="view" data-view="home" data-active="true" aria-label="Accueil">
+          <section class="balance-card" aria-label="Solde">
+            <div class="balance-top">
+              <div class="balance-label">Solde disponible</div>
+              <img class="kaspa-mark" src="${kaspaMarkUrl}" alt="" aria-hidden="true" width="44" height="44" />
+            </div>
+            <div class="balance" id="balance" data-stale="false"><span class="amount" id="balance-amount">—</span> <span class="unit" id="balance-unit">KAS</span></div>
+            <div class="balance-usd" id="balance-usd" hidden></div>
+            <div class="balance-meta">
+              <span class="balance-fiat" id="network-line">Réseau : —</span>
+              <span class="kas-price" id="kas-price" hidden></span>
+            </div>
+            <div class="balance-status" id="balance-status" hidden>
+              <span id="balance-status-text"></span>
+              <button class="link-btn" id="balance-refresh" hidden>Actualiser</button>
+            </div>
+          </section>
 
-        <div class="banner" id="offline-banner" hidden>
-          <div>
-            <strong>Non connecté à un nœud</strong>
-            <p id="banner-text">Connectez-vous au testnet Kaspa pour commencer.</p>
+          <div class="banner" id="offline-banner" hidden>
+            <div>
+              <strong>Non connecté à un nœud</strong>
+              <p id="banner-text">Connectez-vous au testnet Kaspa pour commencer.</p>
+            </div>
+            <button class="btn btn-primary btn-sm" id="banner-connect">Se connecter</button>
           </div>
-          <button class="btn btn-primary btn-sm" id="banner-connect">Se connecter</button>
-        </div>
 
-        <div class="banner banner-accent banner-stack" id="wallet-banner" hidden>
-          <div>
-            <strong>Aucun wallet</strong>
-            <p>Créez un wallet ou importez-en un existant pour recevoir des KAS et créer des covenants (vault, time-lock).</p>
-          </div>
-          <div class="btn-row">
-            <button class="btn btn-primary btn-sm" id="create-wallet">Créer un wallet</button>
-            <button class="btn btn-ghost btn-sm" id="import-wallet">Importer</button>
-          </div>
-        </div>
-
-        <div class="actions">
-          <button class="action" id="send-btn" disabled title="Disponible après création d'un wallet">
-            <span class="action-icon">${ICONS.send}</span>Envoyer
-          </button>
-          <button class="action" id="receive-btn" disabled title="Disponible après création d'un wallet">
-            <span class="action-icon">${ICONS.receive}</span>Recevoir
-          </button>
-        </div>
-
-        <section class="list-card node-summary addr-summary" id="addr-summary" role="button" tabindex="0" hidden>
-          <span class="empty-icon">${ICONS.list}</span>
-          <div class="node-summary-text">
-            <strong>Adresses</strong>
-            <small class="muted" id="addr-summary-line">—</small>
-          </div>
-          <span class="chev" aria-hidden="true">›</span>
-        </section>
-
-        <section class="list-card" id="cov-card">
-          <div class="list-head">
-            <h2>Covenants</h2>
-            <span class="head-actions">
-              <button class="btn btn-ghost btn-sm" id="new-vault" disabled>+ Vault</button>
-              <button class="btn btn-ghost btn-sm" id="new-limit" disabled>+ Limite</button>
-              <button class="btn btn-ghost btn-sm" id="new-whitelist" disabled>+ Liste blanche</button>
-              <button class="btn btn-ghost btn-sm" id="new-deadman" disabled>+ Dead man switch</button>
-              <button class="btn btn-ghost btn-sm" id="new-timelock" disabled>+ Time-lock</button>
-            </span>
-          </div>
-          <div id="cov-list">
-            <div class="empty">
-              <span class="empty-icon">${ICONS.shield}</span>
-              <p>Protégez des fonds avec un <strong>vault</strong> (retrait différé + clé de récupération) ou verrouillez-les
-                jusqu’à une date avec un <strong>time-lock</strong>, plafonnez vos dépenses avec une <strong>limite</strong>, n’autorisez que quelques destinations avec une <strong>liste blanche</strong>, ou transmettez-les à un proche après une période d’inactivité avec un <strong>dead man switch</strong>.</p>
+          <div class="banner banner-accent banner-stack" id="wallet-banner" hidden>
+            <div>
+              <strong>Bienvenue sur kCovenants</strong>
+              <p>Créez un wallet ou importez-en un existant pour recevoir des KAS et protéger vos fonds avec des covenants.</p>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-primary" id="create-wallet">Créer un wallet</button>
+              <button class="btn btn-ghost" id="import-wallet">Importer</button>
             </div>
           </div>
-        </section>
 
-        <section class="list-card" id="tx-card">
-          <div class="list-head"><h2>Transactions</h2><span class="pill" id="tx-source" hidden></span></div>
-          <div id="tx-list"><div class="empty"><p>Aucune transaction.</p></div></div>
-        </section>
-
-        <section class="list-card node-summary" id="node-summary" role="button" tabindex="0">
-          <span class="empty-icon">${ICONS.node}</span>
-          <div class="node-summary-text">
-            <strong>Nœud</strong>
-            <span id="node-summary-line">Hors ligne</span>
+          <div class="actions">
+            <button class="action primary" id="send-btn" disabled title="Disponible après création d'un wallet">
+              <span class="action-icon">${ICONS.send}</span>Envoyer
+            </button>
+            <button class="action" id="receive-btn" disabled title="Disponible après création d'un wallet">
+              <span class="action-icon">${ICONS.receive}</span>Recevoir
+            </button>
+            <button class="action" id="protect-btn" data-goto="covenants">
+              <span class="action-icon">${ICONS.shield}</span>Protéger
+            </button>
           </div>
-          <span class="chev" aria-hidden="true">›</span>
+
+          <div class="stat-row">
+            <button class="stat" data-goto="covenants"><small>Sous covenant</small><strong id="home-cov-total">—</strong></button>
+            <button class="stat" data-goto="covenants"><small>Covenants actifs</small><strong id="home-cov-count">0</strong></button>
+          </div>
+
+          <section class="list-card node-summary addr-summary" id="addr-summary" role="button" tabindex="0" hidden>
+            <span class="empty-icon">${ICONS.list}</span>
+            <div class="node-summary-text">
+              <strong>Adresses</strong>
+              <small class="muted" id="addr-summary-line">—</small>
+            </div>
+            <span class="chev" aria-hidden="true">›</span>
+          </section>
+        </section>
+
+        <!-- Covenants -->
+        <section class="view" data-view="covenants" data-active="false" aria-label="Covenants">
+          <header class="view-head">
+            <h1>Covenants</h1>
+            <p>Des règles inscrites on-chain qui protègent vos fonds, même si votre clé est volée.</p>
+          </header>
+          <div class="tiles">
+            ${COVENANT_TILES.map((t) => `
+              <button class="tile" id="${t.id}" data-kind="${t.kind}" disabled>
+                <span class="tile-ico" aria-hidden="true">${t.ico}</span>
+                <span class="tile-text"><strong>${t.name}</strong><small>${t.desc}</small></span>
+              </button>`).join('')}
+          </div>
+          <h2 class="section-title">Mes covenants</h2>
+          <section class="list-card" id="cov-card">
+            <div id="cov-list">
+              <div class="empty">
+                <span class="empty-icon">${ICONS.shield}</span>
+                <p>Aucun covenant pour l’instant. Choisissez un modèle ci-dessus : chaque règle est expliquée et confirmée avant la signature.</p>
+              </div>
+            </div>
+          </section>
+        </section>
+
+        <!-- Activité -->
+        <section class="view" data-view="activity" data-active="false" aria-label="Activité">
+          <header class="view-head">
+            <h1>Activité</h1>
+            <p>Vos transactions reçues et envoyées.</p>
+          </header>
+          <section class="list-card" id="tx-card">
+            <div class="list-head"><h2>Transactions</h2><span class="pill" id="tx-source" hidden></span></div>
+            <div id="tx-list"><div class="empty"><p>Aucune transaction.</p></div></div>
+          </section>
+        </section>
+
+        <!-- Réglages -->
+        <section class="view" data-view="settings" data-active="false" aria-label="Réglages">
+          <header class="view-head">
+            <h1>Réglages</h1>
+          </header>
+          <section class="list-card node-summary" id="node-summary" role="button" tabindex="0">
+            <span class="empty-icon">${ICONS.node}</span>
+            <div class="node-summary-text">
+              <strong>Nœud</strong>
+              <span id="node-summary-line">Hors ligne</span>
+            </div>
+            <span class="chev" aria-hidden="true">›</span>
+          </section>
+          <div id="settings-host"></div>
         </section>
       </main>
+
+      <nav class="bottom-nav" aria-label="Navigation principale">
+        ${VIEWS.map((v) => `
+          <button class="nav-item" data-nav="${v.id}" ${v.id === 'home' ? 'aria-current="page"' : ''}>
+            <span class="nav-pill">${v.icon}</span><span>${v.label}</span>
+          </button>`).join('')}
+      </nav>
     </div>
   `;
 
   const $ = (sel) => root.querySelector(sel);
-  $('#menu-btn').addEventListener('click', onOpenMenu);
+
+  // Navigation entre les vues : fondu + léger glissement, défilement remis en haut.
+  let current = 'home';
+  function showView(id) {
+    if (!VIEWS.some((v) => v.id === id)) return;
+    root.querySelectorAll('[data-view]').forEach((v) => { v.dataset.active = String(v.dataset.view === id); });
+    root.querySelectorAll('[data-nav]').forEach((b) => {
+      if (b.dataset.nav === id) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    });
+    if (id !== current) window.scrollTo({ top: 0, behavior: 'instant' in window ? 'instant' : 'auto' });
+    current = id;
+  }
+  root.querySelector('.bottom-nav').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-nav]');
+    if (b) showView(b.dataset.nav);
+  });
+  root.addEventListener('click', (e) => {
+    const g = e.target.closest('[data-goto]');
+    if (g) showView(g.dataset.goto);
+  });
+
   $('#account-btn').addEventListener('click', () => onOpenWallets?.());
   $('#create-wallet').addEventListener('click', onCreateWallet);
   $('#import-wallet').addEventListener('click', onImportWallet);
@@ -167,6 +245,9 @@ export function renderShell(root, { onOpenMenu, onOpenNode, onConnect, onCreateW
   }
 
   return {
+    /** Conteneur de la vue Réglages (rempli par le menu). */
+    settingsHost: $('#settings-host'),
+    showView,
     setPrice(p) {
       fiat.price = p?.usd != null ? p : null;
       renderFiat();
@@ -179,7 +260,15 @@ export function renderShell(root, { onOpenMenu, onOpenNode, onConnect, onCreateW
       const box = $('#balance-status');
       const text = $('#balance-status-text');
       const refresh = $('#balance-refresh');
-      $('#balance-amount').textContent = b.sompi != null ? formatKas(b.sompi) : '—';
+      const amountEl = $('#balance-amount');
+      const txt = b.sompi != null ? formatKas(b.sompi) : '—';
+      if (amountEl.textContent !== txt) {
+        amountEl.textContent = txt;
+        // Changement de solde : apparition douce du nouveau montant.
+        amountEl.classList.remove('bump');
+        void amountEl.offsetWidth;
+        if (txt !== '—') amountEl.classList.add('bump');
+      }
       $('#balance').dataset.stale = String(b.status !== BalanceStatus.OK);
       box.hidden = b.status === BalanceStatus.NONE;
       box.dataset.tone = b.status === BalanceStatus.ERROR || b.status === BalanceStatus.NO_INDEX ? 'err' : '';
@@ -217,11 +306,14 @@ export function renderShell(root, { onOpenMenu, onOpenNode, onConnect, onCreateW
       $('#new-limit').disabled = !wallet;
       $('#new-whitelist').disabled = !wallet;
       $('#new-deadman').disabled = !wallet;
+      $('#protect-btn').disabled = !wallet;
     },
     /** rows : [{ address, unlockAt, amount (sompi|null), open, status }] */
     setLocks(rows, { unit, now, format, when }) {
       const list = $('#cov-list');
+      $('#home-cov-count').textContent = String(rows.filter((r) => r.amount == null || r.amount > 0n).length);
       if (!rows.length) {
+        $('#home-cov-total').textContent = '—';
         list.querySelector('.lock-list')?.remove();
         list.querySelector('.cov-total')?.remove();
         const empty = list.querySelector('.empty');
@@ -274,6 +366,7 @@ export function renderShell(root, { onOpenMenu, onOpenNode, onConnect, onCreateW
       let tot = list.querySelector('.cov-total');
       if (!tot) { tot = document.createElement('div'); tot.className = 'cov-total'; list.appendChild(tot); }
       tot.textContent = total > 0n ? `${format(total)} ${unit} sous covenant (non compris dans le solde)` : '';
+      $('#home-cov-total').textContent = total > 0n ? `${format(total)} ${unit}` : '—';
     },
     setAddressSummary(text) { $('#addr-summary-line').textContent = text; },
     update(state) {

@@ -6,6 +6,7 @@ import { createWalletFlow } from './ui/create-wallet.js';
 import { createImportFlow } from './ui/import-wallet.js';
 import { createReceiveScreen } from './ui/receive.js';
 import { createMenu } from './ui/menu.js';
+import { initTheme } from './ui/theme.js';
 import { createSendScreen } from './ui/send.js';
 import { loadSettings, saveSettings } from './settings.js';
 import { loadWallet, deleteWallet, listWallets, setActiveWallet } from './wallet/wallet.js';
@@ -31,6 +32,7 @@ import { recordSend } from './history/local.js';
 import { indexerHost } from './history/indexer.js';
 import { mountHistory } from './ui/history.js';
 
+initTheme();
 const app = document.getElementById('app');
 const settings = loadSettings();
 const connection = new NodeConnection();
@@ -44,7 +46,6 @@ let book = null;      // carnet d'adresses HD du wallet sur le réseau courant
 let discovered = null; // carnet pour lequel la découverte a déjà été faite sur cette session
 
 const shell = renderShell(app, {
-  onOpenMenu: () => menu.open(),
   onOpenNode: () => nodeScreen.open(),
   onConnect: () => connect(),
   onCreateWallet: () => walletFlow.open(),
@@ -347,8 +348,8 @@ async function refreshLocks() {
 setInterval(refreshLocks, 30_000);
 connection.addEventListener('ready', () => refreshLocks());
 
-const menu = createMenu(document.body, {
-  onOpenNode: () => nodeScreen.open(),
+const menu = createMenu(shell.settingsHost, {
+  onShow: () => shell.showView('settings'),
   // Le registre des time-locks (données publiques) est conservé : après réimport de la phrase,
   // les contrats en cours réapparaissent.
   onOpenWallets: () => walletsScreen.open(),
@@ -361,6 +362,7 @@ const menu = createMenu(document.body, {
     configureHistory();
   },
 });
+menu.mountNode(document.getElementById('node-summary'));
 
 let walletSeq = 0;
 async function refreshWallet() {
