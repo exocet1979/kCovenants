@@ -269,6 +269,8 @@ Corrections apportées :
 - **Coffre chiffré** : les paramètres relus depuis le stockage sont bornés (itérations entre 600 000 et 10 millions, hachage SHA-256, sel de 16 octets, IV de 12 octets). Un coffre affaibli ou piégé est refusé (`src/wallet/vault-crypto.js`).
 - **Signatures de covenant** : seul le type SIGHASH_ALL est accepté. Une signature qui n'engagerait pas toute la transaction est refusée avant diffusion (`src/covenants/vault.js`, `src/covenants/timelock.js`).
 
+Vérification sur testnet-10 après corrections, par l'interface : création d'une liste blanche de 1,5 TKAS (`319219e9…`), paiement de 0,5 TKAS vers la destination avec rendu au contrat (`0f080419…`), puis « Tout envoyer » (`4f063b5b…`). Les trois transactions sont acceptées par le réseau.
+
 Limites connues, inhérentes à un wallet web : un ordinateur compromis (extension malveillante, logiciel espion) peut lire le mot de passe au moment de la saisie ; l'indexeur public voit les adresses consultées (désactivable dans le menu).
 
 ## En ligne

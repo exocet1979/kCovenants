@@ -161,7 +161,7 @@ export function createWhitelistUI(root, { connection, getContext, onChanged }) {
         ${flowHtml()}
         ${destListHtml(wl)}
         <ul class="rules">
-          <li><strong>Dépense</strong> : avec ce wallet, uniquement vers les ${wl.allowed.length > 1 ? `${wl.allowed.length} adresses` : 'l’adresse'} ci-dessus,
+          <li><strong>Dépense</strong> : avec ce wallet, uniquement vers ${wl.allowed.length > 1 ? `les ${wl.allowed.length} adresses` : 'l’adresse'} ci-dessus,
             à tout moment, sans plafond de montant. Le reste revient automatiquement sous liste blanche.</li>
           <li>Les frais de chaque paiement sont plafonnés à <strong>${escapeHtml(feeTxt)}</strong> par le contrat.</li>
           <li><strong>Récupération</strong> : le wallet de récupération peut, à tout moment, sortir tous les fonds vers n’importe quelle adresse.</li>
