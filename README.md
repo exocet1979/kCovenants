@@ -281,7 +281,7 @@ Transitions interdites, testées sur testnet-10 après corrections, avec des tra
 | Dead man switch | réclamation sans verrou relatif ou avant l'échéance ; dépense « propriétaire » signée par le bénéficiaire ou une clé étrangère ; réclamation après l'échéance signée par une clé étrangère ou par le propriétaire | réclamation par le bénéficiaire après l'échéance |
 | Time-lock | déblocage avant la date (lockTime futur, ou passé mais antérieur à la date) ; contournement par une entrée finale, avant et après la date ; déblocage par une clé étrangère | déblocage par le propriétaire après la date (deux fois) |
 
-Bilan : 37 transitions interdites refusées, 13 opérations légitimes acceptées, aucun écart.
+Bilan : 37 transitions interdites refusées, 10 opérations légitimes acceptées, aucun écart.
 
 Limites connues, inhérentes à un wallet web : un ordinateur compromis (extension malveillante, logiciel espion) peut lire le mot de passe au moment de la saisie ; l'indexeur public voit les adresses consultées (désactivable dans le menu).
 
