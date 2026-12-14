@@ -183,9 +183,11 @@
 
 /* 4. Base et mise en page ----------------------------------------------------- */
 * { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; scrollbar-gutter: stable; } /* même position quelle que soit la hauteur de la vue */
 html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--on-surface); }
-body { font: var(--body-m); display: flex; justify-content: center; -webkit-font-smoothing: antialiased; }
+body { font: var(--body-m); -webkit-font-smoothing: antialiased; }
+/* Largeur indépendante du contenu : toutes les vues ont exactement la même géométrie. */
+#app { width: 100%; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { -webkit-tap-highlight-color: transparent; }
 [hidden] { display: none !important; }
@@ -197,6 +199,7 @@ strong { font-weight: 650; }
 .device {
   position: relative;
   width: 100%;
+  margin: 0 auto;
   min-width: 0;            /* item flex de body : ne pas s'élargir au texte non coupé */
   max-width: var(--app-max);
   overflow-x: clip;        /* garde-fou : aucun débordement horizontal (sticky préservé) */
