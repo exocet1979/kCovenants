@@ -3,6 +3,7 @@
 import { Status } from '../node/connection.js';
 import { STATUS_META, formatInt, escapeHtml } from './status.js';
 import { BalanceStatus, formatKas, unitFor } from '../wallet/balance.js';
+import { formatUsd, formatUnitPrice, sompiToUsd } from '../wallet/price.js';
 import kaspaMarkUrl from '../assets/kaspa-mark.svg?url';
 
 const ICONS = {
@@ -33,7 +34,9 @@ export function renderShell(root, { onOpenMenu, onOpenNode, onConnect, onCreateW
           <img class="kaspa-mark" src="${kaspaMarkUrl}" alt="" aria-hidden="true" width="54" height="54" />
           <div class="balance-label">Solde</div>
           <div class="balance" id="balance" data-stale="false"><span class="amount" id="balance-amount">—</span> <span class="unit" id="balance-unit">KAS</span></div>
+          <div class="balance-usd" id="balance-usd" hidden></div>
           <div class="balance-fiat" id="network-line">Réseau : —</div>
+          <div class="kas-price" id="kas-price" hidden></div>
           <div class="balance-status" id="balance-status" hidden>
             <span id="balance-status-text"></span>
             <button class="link-btn" id="balance-refresh" hidden>Actualiser</button>
@@ -143,8 +146,35 @@ export function renderShell(root, { onOpenMenu, onOpenNode, onConnect, onCreateW
   $('#node-summary').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') onOpenNode(); });
   $('#banner-connect').addEventListener('click', onConnect);
 
+  // Équivalent en dollars : recalculé à chaque changement de solde ou de cours.
+  const fiat = { sompi: null, networkId: null, price: null };
+  function renderFiat() {
+    const line = $('#balance-usd');
+    const priceLine = $('#kas-price');
+    const usd = fiat.price?.usd ?? null;
+    priceLine.hidden = usd == null;
+    if (usd != null) {
+      const stale = fiat.price.error && fiat.price.at && Date.now() - fiat.price.at.getTime() > 5 * 60_000;
+      priceLine.textContent = `1 KAS = ${formatUnitPrice(usd)}`
+        + (stale ? ` · cours de ${fiat.price.at.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}` : '');
+      priceLine.title = `Cours indicatif (${fiat.price.source}), mis à jour à ${fiat.price.at.toLocaleTimeString('fr-FR')}`;
+    }
+    const testnet = fiat.networkId?.startsWith('testnet');
+    if (fiat.sompi == null || (usd == null && !testnet)) { line.hidden = true; return; }
+    line.hidden = false;
+    line.textContent = testnet ? 'Les TKAS de testnet n’ont pas de valeur' : `≈ ${formatUsd(sompiToUsd(fiat.sompi, usd))}`;
+    line.dataset.test = String(!!testnet);
+  }
+
   return {
+    setPrice(p) {
+      fiat.price = p?.usd != null ? p : null;
+      renderFiat();
+    },
     setBalance(b, networkId) {
+      fiat.sompi = b.sompi ?? null;
+      fiat.networkId = networkId;
+      renderFiat();
       $('#balance-unit').textContent = unitFor(networkId);
       const box = $('#balance-status');
       const text = $('#balance-status-text');

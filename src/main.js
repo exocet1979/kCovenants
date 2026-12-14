@@ -25,6 +25,7 @@ import { vaultState, daaToMs } from './covenants/vault.js';
 import { networkTime } from './covenants/timelock.js';
 import { formatKas, unitFor } from './wallet/balance.js';
 import { BalanceTracker } from './wallet/balance.js';
+import { PriceFeed } from './wallet/price.js';
 import { HistoryService } from './history/history.js';
 import { recordSend } from './history/local.js';
 import { indexerHost } from './history/indexer.js';
@@ -449,6 +450,11 @@ function connect() {
 }
 
 balance.addEventListener('change', (e) => shell.setBalance(e.detail, settings.networkId));
+
+// Cours du KAS en dollars (affichage seulement).
+const price = new PriceFeed();
+price.addEventListener('change', (e) => shell.setPrice(e.detail));
+price.start();
 
 connection.addEventListener('change', (e) => {
   shell.update(e.detail);

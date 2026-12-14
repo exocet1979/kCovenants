@@ -237,6 +237,14 @@ L'envoi peut utiliser les fonds de toutes les adresses du wallet. La monnaie rev
 
 Note CSP : le SDK évalue un polyfill `requestAnimationFrame` avec `new Function`. Plutôt que d'autoriser `unsafe-eval`, `src/node/kaspa.js` remplace **uniquement ce texte exact** par une fonction équivalente. Toute autre évaluation reste bloquée.
 
+## Cours du KAS
+
+Sous le solde, l'app affiche le cours du KAS en dollars US et, sur mainnet, la valeur du solde (`src/wallet/price.js`). Sur testnet, elle indique que les TKAS n'ont pas de valeur.
+- **Sources** : `api.kaspa.org/info/price`, puis CoinGecko en secours. La requête ne contient ni adresse ni montant, et part sans cookies ni referrer.
+- **Rafraîchissement** : toutes les minutes tant que la page est visible. En cas d'échec, la dernière valeur reste affichée, avec son heure si elle a plus de 5 minutes.
+- **Validation** : un cours qui n'est pas un nombre positif plausible est ignoré.
+- Le cours sert **uniquement à l'affichage**. Il n'intervient dans aucun calcul de transaction ni de covenant.
+
 ## Historique
 
 Un nœud Kaspa ne fournit pas l'historique d'une adresse (`src/history/`).
