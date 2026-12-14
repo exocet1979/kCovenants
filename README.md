@@ -271,6 +271,18 @@ Corrections apportées :
 
 Vérification sur testnet-10 après corrections, par l'interface : création d'une liste blanche de 1,5 TKAS (`319219e9…`), paiement de 0,5 TKAS vers la destination avec rendu au contrat (`0f080419…`), puis « Tout envoyer » (`4f063b5b…`). Les trois transactions sont acceptées par le réseau.
 
+Transitions interdites, testées sur testnet-10 après corrections, avec des transactions construites à la main (14 décembre 2026). Chaque refus vient du réseau : « script ran, but verification failed » quand le contrat refuse, ou un refus de verrou temporel (relatif ou absolu) par le consensus.
+
+| Covenant | Refusé (comme attendu) | Accepté (contrôle) |
+|---|---|---|
+| Liste blanche | paiement hors liste ; rendu détourné ; frais 0,55 > plafond 0,5 ; paiement signé par la clé de récupération ou une clé étrangère ; récupération signée par le propriétaire ou une clé étrangère | paiement avec rendu au contrat ; récupération |
+| Vault | retrait direct sans phase d'attente ; unvault avec frais 0,02 > 0,01 ; « complete » depuis l'état « au coffre » (dépôt mûr inclus) ; unvault signé par la clé de récupération ; récupération signée par le propriétaire ; « complete » avant le délai (séquence 600 ou 0) ; second unvault ; récupération par une clé étrangère | unvault ; récupération en phase d'attente et « au coffre » |
+| Limite | retrait sans verrou relatif ; retrait de tout le contrat ; reste renvoyé insuffisant, à un autre index ou à une autre adresse ; retrait par une clé étrangère ; récupération signée par le propriétaire ; second retrait avant la période | retrait de 0,2 avec reste au contrat ; récupération |
+| Dead man switch | réclamation sans verrou relatif ou avant l'échéance ; dépense « propriétaire » signée par le bénéficiaire ou une clé étrangère ; réclamation après l'échéance signée par une clé étrangère ou par le propriétaire | réclamation par le bénéficiaire après l'échéance |
+| Time-lock | déblocage avant la date (lockTime futur, ou passé mais antérieur à la date) ; contournement par une entrée finale, avant et après la date ; déblocage par une clé étrangère | déblocage par le propriétaire après la date (deux fois) |
+
+Bilan : 37 transitions interdites refusées, 13 opérations légitimes acceptées, aucun écart.
+
 Limites connues, inhérentes à un wallet web : un ordinateur compromis (extension malveillante, logiciel espion) peut lire le mot de passe au moment de la saisie ; l'indexeur public voit les adresses consultées (désactivable dans le menu).
 
 ## En ligne
