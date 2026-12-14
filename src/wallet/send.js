@@ -49,15 +49,34 @@ export async function validateRecipient(to, networkId) {
   return addr;
 }
 
-/** Paliers de frais proposés par le nœud (sompi / gramme de masse). */
+/**
+ * Plafond du taux de frais accepté (sompi / gramme). Le taux vient du nœud, souvent public : un nœud
+ * défaillant ou malveillant pourrait proposer un taux aberrant et vider une partie des fonds en frais.
+ * À ce plafond, une transaction courante (≈ 2 000 g) coûte au plus ≈ 0,2 KAS.
+ */
+export const MAX_FEE_RATE = 10_000;
+
+/** Taux de frais utilisable : nombre fini, strictement positif, au plus MAX_FEE_RATE. Sinon null. */
+export function validFeeRate(v) {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 && n <= MAX_FEE_RATE ? n : null;
+}
+
+/** Paliers de frais proposés par le nœud (sompi / gramme de masse). Les taux aberrants sont écartés. */
 export async function getFeeTiers(rpc) {
   const { estimate } = await rpc.getFeeEstimate({});
-  const pick = (b, id, label) => (b ? { id, label, feeRate: b.feerate, seconds: b.estimatedSeconds } : null);
+  const pick = (b, id, label) => {
+    const feeRate = validFeeRate(b?.feerate);
+    return feeRate == null ? null : { id, label, feeRate, seconds: Number(b.estimatedSeconds) || 0 };
+  };
   const tiers = [
-    pick(estimate.lowBuckets?.[0], 'low', 'Économique'),
-    pick(estimate.normalBuckets?.[0], 'normal', 'Normal'),
-    pick(estimate.priorityBucket, 'priority', 'Prioritaire'),
+    pick(estimate?.lowBuckets?.[0], 'low', 'Économique'),
+    pick(estimate?.normalBuckets?.[0], 'normal', 'Normal'),
+    pick(estimate?.priorityBucket, 'priority', 'Prioritaire'),
   ].filter(Boolean);
+  if (!tiers.length) {
+    throw new SendError(`Le nœud propose des frais invalides ou anormalement élevés (plus de ${MAX_FEE_RATE} sompi/g). Opération bloquée : changez de nœud.`, 'fee');
+  }
   // Réseau peu chargé : plusieurs paliers ont le même taux. On ne garde qu'un choix par taux (« Normal » en priorité).
   const normal = tiers.find((t) => t.id === 'normal');
   return tiers.filter((t) => t.id === 'normal' || !normal || t.feeRate !== normal.feeRate)

@@ -162,6 +162,7 @@ export async function executeUnlock({ connection, wallet, book, plan, password }
         let sig = hexToBytes(createInputSignature(unsigned, i, key));
         if (sig.length === 66 && sig[0] === 0x41) sig = sig.slice(1);
         if (sig.length !== 65) throw new Error(`Signature de taille inattendue (${sig.length} octets).`);
+        if (sig[64] !== 0x01) throw new Error('Signature inattendue : seul SIGHASH_ALL est accepté. Opération annulée.');
         const args = JSON.stringify([{ kind: 'bytes', value: sig }]);
         return bytesToHex(silver.p2shEntrySigScript(built.artifact, CONTRACT, ENTRY, args));
       });

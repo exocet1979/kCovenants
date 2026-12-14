@@ -373,6 +373,9 @@ export async function executeWithWallet({ connection, plan, wallet, book, passwo
 export function rawSignature(hex) {
   let sig = hexToBytes(hex);
   if (sig.length === 66 && sig[0] === 0x41) sig = sig.slice(1);
+  // 64 octets Schnorr + 1 octet de type de hachage. Seul SIGHASH_ALL (0x01) est accepté : une signature
+  // qui n'engagerait pas toutes les entrées et sorties pourrait être réutilisée dans une autre transaction.
+  if (sig.length !== 65 || sig[64] !== 0x01) throw new Error('Signature inattendue : seul SIGHASH_ALL est accepté. Opération annulée.');
   return sig;
 }
 

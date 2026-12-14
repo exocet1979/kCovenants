@@ -42,13 +42,28 @@ export async function encryptSecret(plaintext, password) {
 
 /** Déchiffre l'enveloppe. Lève `WrongPasswordError` si le mot de passe est faux. */
 export async function decryptSecret(envelope, password) {
-  if (envelope?.v !== 1 || envelope.kdf?.name !== 'PBKDF2' || envelope.cipher?.name !== 'AES-GCM') {
+  if (envelope?.v !== 1 || envelope.kdf?.name !== 'PBKDF2' || envelope.kdf?.hash !== 'SHA-256' || envelope.cipher?.name !== 'AES-GCM') {
     throw new Error('Format de coffre inconnu');
   }
-  const key = await deriveKey(password, fromB64(envelope.kdf.salt), envelope.kdf.iterations);
+  // Paramètres relus depuis le stockage : bornés pour refuser un coffre affaibli (itérations abaissées)
+  // ou piégé (itérations démesurées qui bloqueraient la page).
+  const { iterations } = envelope.kdf;
+  if (!Number.isSafeInteger(iterations) || iterations < ITERATIONS || iterations > 10_000_000) {
+    throw new Error('Coffre invalide : paramètres de chiffrement inattendus.');
+  }
+  let salt;
+  let iv;
+  try {
+    salt = fromB64(envelope.kdf.salt);
+    iv = fromB64(envelope.cipher.iv);
+  } catch {
+    throw new Error('Coffre invalide : données illisibles.');
+  }
+  if (salt.length !== 16 || iv.length !== 12) throw new Error('Coffre invalide : sel ou IV de taille inattendue.');
+  const key = await deriveKey(password, salt, iterations);
   try {
     const pt = new Uint8Array(await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: fromB64(envelope.cipher.iv) }, key, fromB64(envelope.ct),
+      { name: 'AES-GCM', iv }, key, fromB64(envelope.ct),
     ));
     const s = dec.decode(pt);
     pt.fill(0);

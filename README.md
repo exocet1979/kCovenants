@@ -254,6 +254,23 @@ Un nœud Kaspa ne fournit pas l'historique d'une adresse (`src/history/`).
 - Chaque transaction a sa fiche : statut, date, frais, effet sur le solde, contrepartie, identifiant et lien vers `explorer-tn10.kaspa.org`.
 - Les données de l'indexeur servent **uniquement à l'affichage**, jamais à une décision de signature. L'envoi s'appuie sur les UTXO lus sur le nœud.
 
+## Audit de sécurité (décembre 2026)
+
+Points vérifiés, sans faille trouvée :
+- **Secrets** : la phrase n'est stockée que chiffrée (AES-256-GCM, PBKDF2-SHA256 600 000 itérations). Aucun secret dans les journaux, l'URL ou les sauvegardes de covenant. Chaque clé dérivée est comparée à son adresse avant de signer.
+- **Injection (XSS)** : toutes les données externes (nœud, indexeur, fichiers de sauvegarde, messages d'erreur) passent par `escapeHtml` ou `textContent`. La CSP interdit tout script tiers et `eval`.
+- **En-têtes** : HSTS, `frame-ancestors 'none'`, `X-Frame-Options`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`.
+- **Nœud** : le réseau annoncé est vérifié. Un nœud qui mentirait sur les UTXO ne peut pas détourner de fonds, car la signature engage les montants et scripts réels des entrées.
+- **Covenants** : chaque contrat est recompilé et comparé à son adresse avant toute signature. Les imports de sauvegarde vérifient le code source, l'adresse et le rôle du wallet.
+- **Dépendances** : `npm audit` ne trouve aucune vulnérabilité. Les SDK embarqués ont une provenance documentée (`vendor/*/VERSION.md`).
+
+Corrections apportées :
+- **Frais proposés par le nœud** : un nœud public défaillant ou malveillant pouvait proposer un taux de frais aberrant. Les taux non numériques, nuls, négatifs ou supérieurs à 10 000 sompi/g sont désormais écartés ; si aucun n'est valable, l'opération est bloquée (`src/wallet/send.js`).
+- **Coffre chiffré** : les paramètres relus depuis le stockage sont bornés (itérations entre 600 000 et 10 millions, hachage SHA-256, sel de 16 octets, IV de 12 octets). Un coffre affaibli ou piégé est refusé (`src/wallet/vault-crypto.js`).
+- **Signatures de covenant** : seul le type SIGHASH_ALL est accepté. Une signature qui n'engagerait pas toute la transaction est refusée avant diffusion (`src/covenants/vault.js`, `src/covenants/timelock.js`).
+
+Limites connues, inhérentes à un wallet web : un ordinateur compromis (extension malveillante, logiciel espion) peut lire le mot de passe au moment de la saisie ; l'indexeur public voit les adresses consultées (désactivable dans le menu).
+
 ## En ligne
 
 - Application : https://k-covenants.vercel.app (Vercel, redéployée à chaque push sur `main`)
