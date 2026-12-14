@@ -159,3 +159,41 @@ export function removeWhitelist(walletKey, networkId, address) {
   all[k] = (all[k] ?? []).filter((v) => v.address !== address);
   localStorage.setItem(WHITELIST_KEY, JSON.stringify(all));
 }
+
+// --- Dead man switches ---------------------------------------------------------------------
+// Même principe (paramètres publics et adresse ; le wallet du bénéficiaire y enregistre les contrats importés
+// depuis une sauvegarde).
+
+const DEADMAN_KEY = 'kc.deadmen.v1';
+
+function readDeadmen() {
+  try {
+    const v = JSON.parse(localStorage.getItem(DEADMAN_KEY) || '{}');
+    return v && typeof v === 'object' ? v : {};
+  } catch {
+    return {};
+  }
+}
+
+export function listDeadmen(walletKey, networkId) {
+  const list = readDeadmen()[bucket(walletKey, networkId)];
+  return Array.isArray(list) ? list : [];
+}
+
+export function saveDeadman(walletKey, networkId, dm) {
+  const all = readDeadmen();
+  const k = bucket(walletKey, networkId);
+  const list = Array.isArray(all[k]) ? all[k] : [];
+  const i = list.findIndex((v) => v.address === dm.address);
+  if (i >= 0) list[i] = { ...list[i], ...dm };
+  else list.push(dm);
+  all[k] = list;
+  localStorage.setItem(DEADMAN_KEY, JSON.stringify(all));
+}
+
+export function removeDeadman(walletKey, networkId, address) {
+  const all = readDeadmen();
+  const k = bucket(walletKey, networkId);
+  all[k] = (all[k] ?? []).filter((v) => v.address !== address);
+  localStorage.setItem(DEADMAN_KEY, JSON.stringify(all));
+}

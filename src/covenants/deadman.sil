@@ -1,0 +1,30 @@
+pragma silverscript ^0.1.0;
+
+// kCovenants — Dead man switch (transmission après une période d'inactivité).
+//
+// Deux clés :
+//   - owner : clé du wallet (adresse de réception n° 0), utilisée librement ;
+//   - heir  : clé du bénéficiaire, celle d'un AUTRE wallet (proche, héritier, wallet de secours).
+//
+// Règles de dépense :
+//   1. spend (clé owner)
+//        À tout moment, vers n'importe quelle destination.
+//        « Signe de vie » (check-in) : le propriétaire renvoie les fonds vers CE contrat ;
+//        les nouvelles UTXO ont un âge nul, ce qui repousse l'échéance d'une période complète.
+//   2. claim (clé heir)
+//        Seulement depuis une UTXO d'au moins `inactivityDaa` de score DAA d'âge (verrou relatif, CSV),
+//        c'est-à-dire si le propriétaire n'a donné aucun signe de vie pendant toute la période.
+//        Destination libre.
+//
+// Chaque UTXO du contrat a son propre âge : un dépôt récent n'est réclamable qu'une période après ce dépôt.
+// Toute autre entrée est refusée (OP_RETURN généré par le compilateur pour un tag inconnu).
+contract DeadManSwitch(pubkey owner, pubkey heir, int inactivityDaa) {
+    entry spend(sig ownerSig) {
+        require(checkSig(ownerSig, owner));
+    }
+
+    entry claim(sig heirSig) {
+        require(this.ageDaa >= inactivityDaa);
+        require(checkSig(heirSig, heir));
+    }
+}

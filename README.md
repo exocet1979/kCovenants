@@ -191,6 +191,34 @@ Contrat Silverscript [`src/covenants/whitelist.sil`](src/covenants/whitelist.sil
   | Récupérer avec la clé de récupération | accepté |
   | Interface : créer (destination ou clé de récupération du wallet lui-même refusée), payer une destination ; importer la sauvegarde dans le wallet de récupération (deux versions falsifiées refusées), puis récupérer | accepté |
 
+## Covenants : dead man switch
+
+Contrat Silverscript [`src/covenants/deadman.sil`](src/covenants/deadman.sil) (`DeadManSwitch`, sans état, 125 octets compilés), payé en P2SH et compilé dans le navigateur par le compilateur officiel.
+
+- **Propriétaire** (clé du wallet, entrée `spend`) : dépense à tout moment, vers n'importe quelle adresse. Tant qu'il est là, il garde le contrôle total.
+- **Signe de vie** (« Je suis toujours là ») : le propriétaire renvoie toutes les UTXO du contrat vers le contrat lui-même (40 au plus par transaction). Les nouvelles UTXO ont un âge nul : l'échéance repart d'une période complète. Le rendu d'un retrait partiel est aussi une nouvelle UTXO.
+- **Bénéficiaire** (clé de réception n° 0 d'un **autre** wallet, entrée `claim`) : il ne peut dépenser une UTXO que si elle a au moins `inactivityDaa` de score DAA d'âge (`this.ageDaa`, verrou relatif CSV ; la transaction porte `sequence = inactivityDaa`). Destination libre.
+- **Périodes proposées** : 3 mois, 6 mois, 1 an, et 10 min pour tester. Le maximum est d'environ 13 ans (seuil `< 2³²` imposé par le compilateur, à 10 DAA/s).
+- **Chaque dépôt a sa propre échéance** : un dépôt récent n'est réclamable qu'une période après ce dépôt. L'échéance affichée est celle de l'UTXO la plus ancienne. Après l'échéance, le propriétaire peut encore agir tant que le bénéficiaire n'a pas réclamé.
+- **Alertes** : la ligne du contrat passe en alerte quand il reste moins de 20 % de la période (propriétaire), ou quand des fonds sont réclamables (bénéficiaire). Il n'y a pas de notification hors de l'app : le propriétaire doit l'ouvrir régulièrement.
+- **Protections de l'interface** : un bénéficiaire qui appartient au wallet lui-même est refusé.
+- **Sauvegarde** : un JSON public, à transmettre au bénéficiaire, qui l'importe ; l'app recompile le contrat et vérifie l'adresse.
+- **Audit du bytecode** : tags de dispatch KCC-01 des deux entrées ; contrôle de la taille des signatures (65 octets) ; `spend` : `OP_CHECKSIG` avec la clé owner ; `claim` : borne `0 ≤ inactivityDaa < 2³²` (`OP_WITHIN`), `OP_CHECKSEQUENCEVERIFY`, puis `OP_CHECKSIG` avec la clé heir. Un tag inconnu mène à `OP_RETURN`.
+- **Tests sur testnet-10** (contrat de test avec une période de 600 DAA, puis l'interface avec 10 min) :
+
+  | Tentative | Résultat |
+  | --- | --- |
+  | Réclamer avant l'échéance (`sequence = 600`) | refusé : `sequence locks` non satisfaits |
+  | Réclamer avant l'échéance (`sequence = 0`) | refusé par le script (`Unsat`) |
+  | Dépenser (`spend`) avec la clé du bénéficiaire, ou avec une clé tierce | refusé par le script |
+  | Réclamer après l'échéance avec la clé du propriétaire, ou avec une clé tierce | refusé par le script |
+  | Réclamer après l'échéance avec `sequence = 0` | refusé par le script (`Unsat`) |
+  | Réclamer le rendu « jeune » d'un retrait, puis l'UTXO issue d'un signe de vie | refusé : `sequence locks` non satisfaits |
+  | Retrait partiel du propriétaire, rendu au contrat | accepté |
+  | Signe de vie après l'échéance (deux UTXO consolidées) | accepté |
+  | Réclamer avec la clé du bénéficiaire, une période après le signe de vie | accepté |
+  | Interface : créer (bénéficiaire du wallet lui-même refusé), signe de vie ; importer la sauvegarde dans le wallet du bénéficiaire (version falsifiée refusée), puis réclamer | accepté |
+
 ## Solde
 
 Le solde affiché est le total de toutes les adresses suivies du wallet (`src/wallet/balance.js`) :
