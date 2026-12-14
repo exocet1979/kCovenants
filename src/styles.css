@@ -197,7 +197,9 @@ strong { font-weight: 650; }
 .device {
   position: relative;
   width: 100%;
+  min-width: 0;            /* item flex de body : ne pas s'élargir au texte non coupé */
   max-width: var(--app-max);
+  overflow-x: clip;        /* garde-fou : aucun débordement horizontal (sticky préservé) */
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
@@ -238,8 +240,8 @@ strong { font-weight: 650; }
 [data-tone="busy"] .dot { background: var(--brand); animation: blink 1s infinite; }
 
 /* Vues (onglets) */
-.home { display: flex; flex-direction: column; gap: 16px; padding: 6px 16px 28px; }
-.view { display: flex; flex-direction: column; gap: 16px; }
+.home { display: flex; flex-direction: column; gap: 16px; padding: 6px 16px 28px; min-width: 0; }
+.view { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .view[data-active="false"] { display: none; }
 .view[data-active="true"] { animation: view-in var(--d-slow) var(--ease-emph) both; }
 .view-head { display: flex; flex-direction: column; gap: 6px; padding: 10px 4px 2px; }
@@ -579,7 +581,7 @@ label.checks.single { margin-top: 12px; }
 .tx-icon svg { width: 20px; height: 20px; }
 .tx-row[data-dir="in"] .tx-icon { background: var(--primary-container); color: var(--on-primary-container); }
 .tx-row[data-dir="out"] .tx-icon { background: var(--surface-container-high); color: var(--on-surface); }
-.tx-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.tx-main { flex: 1 1 0; width: 0; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .tx-label { font: var(--label-l); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .tx-sub { font-size: 12.5px; color: var(--on-surface-variant); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tx-amount { font: 700 15px/1.2 var(--font); white-space: nowrap; font-variant-numeric: tabular-nums; }
