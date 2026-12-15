@@ -224,6 +224,28 @@ export function renderShell(root, { onOpenNode, onConnect, onCreateWallet, onImp
   $('#node-summary').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') onOpenNode(); });
   $('#banner-connect').addEventListener('click', onConnect);
 
+  // Solde sur une seule ligne : si montant + unité dépassent la largeur de la carte,
+  // la taille du texte est réduite juste assez (jamais sous 22 px).
+  const balanceEl = $('#balance');
+  function fitBalance() {
+    delete balanceEl.dataset.fit;
+    balanceEl.style.removeProperty('--balance-fit');
+    const avail = balanceEl.clientWidth;
+    const need = balanceEl.scrollWidth;
+    if (!avail || need <= avail) return;
+    let size = parseFloat(getComputedStyle(balanceEl).fontSize);
+    balanceEl.style.setProperty('--balance-fit', `${size}px`);
+    balanceEl.dataset.fit = '';
+    // L'unité ne rétrécit pas tout à fait comme le montant : quelques passes pour converger.
+    for (let i = 0; i < 4 && size > 22 && balanceEl.scrollWidth > balanceEl.clientWidth; i++) {
+      size = Math.max(22, Math.floor(size * (balanceEl.clientWidth / balanceEl.scrollWidth) * 10) / 10 - 0.5);
+      balanceEl.style.setProperty('--balance-fit', `${size}px`);
+    }
+  }
+  new ResizeObserver(() => fitBalance()).observe(balanceEl.parentElement);
+  new MutationObserver(() => fitBalance()).observe(balanceEl, { childList: true, characterData: true, subtree: true });
+  document.fonts?.ready.then(fitBalance);
+
   // Équivalent en dollars : recalculé à chaque changement de solde ou de cours.
   const fiat = { sompi: null, networkId: null, price: null };
   function renderFiat() {

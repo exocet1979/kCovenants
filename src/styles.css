@@ -495,8 +495,10 @@ label.checks.single { margin-top: 12px; }
 .balance-top { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .kaspa-mark { display: block; width: 44px; height: 44px; border-radius: 50%; background: #fff; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12); }
 .balance-label { font: var(--label-m); letter-spacing: 0.12em; text-transform: uppercase; opacity: 0.8; }
-.balance { position: relative; margin-top: 18px; font: var(--display-l); letter-spacing: -0.035em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.balance .unit { font: 700 20px/1 var(--font); letter-spacing: 0; opacity: 0.75; margin-left: 2px; }
+.balance { position: relative; margin-top: 18px; font: var(--display-l); letter-spacing: -0.035em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Taille ajustée par shell.js (--balance-fit) pour que montant + unité tiennent sur une ligne. */
+.balance[data-fit] { font-size: var(--balance-fit); }
+.balance .unit { font: 700 clamp(14px, 0.42em, 20px)/1 var(--font); letter-spacing: 0; opacity: 0.75; margin-left: 2px; }
 .balance[data-stale="true"] .amount { opacity: 0.5; }
 .balance .amount.bump { animation: bump var(--d-slow) var(--spring) both; }
 .balance-usd { position: relative; margin-top: 6px; font: 650 19px/1.2 var(--font); }
