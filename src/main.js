@@ -386,7 +386,9 @@ async function refreshWallet() {
   if (connection.isReady) discover();
 }
 
-async function onBookChange() {
+async function onBookChange(e) {
+  const rotatedFrom = e?.detail?.rotatedFrom;
+  if (book && rotatedFrom != null) receive.rotated(book.currentReceive, rotatedFrom);
   configureHistory();
   updateAddressSummary();
   addressesScreen.refresh();

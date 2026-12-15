@@ -2,7 +2,8 @@
 //
 // Seules des données publiques sont manipulées ici : les adresses sont dérivées de la clé publique du compte (kpub).
 // Index persistés par wallet et par réseau (localStorage) :
-//   - receiveNext     : index de l'adresse de réception affichée
+//   - receiveNext     : index de l'adresse de réception affichée. Elle avance automatiquement dès que
+//                       l'adresse affichée a reçu des fonds : une adresse neuve par paiement reçu.
 //   - changeNext      : prochain index de rendu de monnaie à utiliser
 //   - lastUsedReceive / lastUsedChange : dernier index ayant eu de l'activité (-1 si aucun)
 // Les adresses suivies vont de 0 au maximum de ces index. La découverte respecte une limite d'écart
@@ -31,7 +32,8 @@ export class AddressBook extends EventTarget {
     localStorage.setItem(KEY, JSON.stringify(all));
   }
 
-  _emit() { this.dispatchEvent(new CustomEvent('change')); }
+  /** @param {number|null} rotatedFrom index de réception quitté par rotation automatique, s'il y en a eu une */
+  _emit(rotatedFrom = null) { this.dispatchEvent(new CustomEvent('change', { detail: { rotatedFrom } })); }
 
   /** Dérive (et met en cache) les adresses [0, end) d'une branche. */
   async _ensure(branch, end) {
@@ -96,6 +98,18 @@ export class AddressBook extends EventTarget {
     return this.currentReceive;
   }
 
+  /**
+   * Rotation automatique : si l'adresse de réception affichée (ou une plus récente) a déjà été utilisée,
+   * on passe à la première adresse jamais utilisée. Les anciennes adresses restent suivies et valides.
+   * @returns {number|null} index de l'adresse quittée, ou null si rien n'a changé
+   */
+  _rotateReceive() {
+    if (this.idx.lastUsedReceive < this.idx.receiveNext) return null;
+    const from = this.idx.receiveNext;
+    this.idx.receiveNext = this.idx.lastUsedReceive + 1;
+    return from;
+  }
+
   /** Après un envoi diffusé qui a créé une sortie de rendu : passer à l'adresse de rendu suivante. */
   async commitChange() {
     this.idx.lastUsedChange = Math.max(this.idx.lastUsedChange, this.idx.changeNext);
@@ -115,10 +129,12 @@ export class AddressBook extends EventTarget {
       if (e.branch === 'change' && e.index > this.idx.lastUsedChange) { this.idx.lastUsedChange = e.index; changed = true; }
     }
     if (this.idx.changeNext <= this.idx.lastUsedChange) { this.idx.changeNext = this.idx.lastUsedChange + 1; changed = true; }
+    const rotatedFrom = this._rotateReceive();
+    if (rotatedFrom != null) changed = true;
     if (changed) {
       this._save();
       await this.init();
-      this._emit();
+      this._emit(rotatedFrom);
     }
     return changed;
   }
@@ -152,6 +168,7 @@ export class AddressBook extends EventTarget {
       this.idx.lastUsedReceive = Math.max(this.idx.lastUsedReceive, found.receive);
       this.idx.lastUsedChange = Math.max(this.idx.lastUsedChange, found.change);
       if (this.idx.changeNext <= this.idx.lastUsedChange) this.idx.changeNext = this.idx.lastUsedChange + 1;
+      this._rotateReceive(); // wallet restauré : ne pas proposer une adresse déjà utilisée
       this._save();
       await this.init();
       return found;

@@ -453,6 +453,8 @@ label.checks.single { margin-top: 12px; }
   padding: 16px; border-radius: var(--r-md); background: var(--surface-container-low); border: 1px dashed var(--outline-variant);
   word-break: break-all; font-size: 15px; line-height: 1.55; margin: 4px 0 14px; user-select: all;
 }
+.address.fresh { animation: fresh-in var(--d-slow) var(--spring) both; border-color: var(--primary); }
+@keyframes fresh-in { from { opacity: 0; transform: scale(0.97); } }
 .address mark { background: var(--primary-container); color: var(--on-primary-container); border-radius: 4px; padding: 0 1px; }
 
 /* Bottom sheets : tous les parcours (envoi, réception, covenants, nœud…) */

@@ -61,7 +61,9 @@ Après création ou import, l'app demande au navigateur un stockage persistant (
 Le wallet suit le standard BIP44 : adresses de réception `m/44'/111111'/0'/0/i` et adresses de rendu de monnaie `m/44'/111111'/0'/1/i` (`src/wallet/addresses.js`, `src/ui/addresses.js`).
 
 - **Découverte** : à la connexion, l'app cherche les adresses déjà utilisées. Elle avance jusqu'à trouver 20 adresses consécutives sans fonds (lus sur le nœud) ni historique (lu sur l'indexeur, si celui-ci est activé). On peut relancer la recherche depuis l'écran Adresses.
-- **Recevoir** : le bouton « Nouvelle adresse » génère l'adresse de réception suivante. Au plus 20 adresses inutilisées d'affilée, pour qu'une restauration ailleurs les retrouve toutes.
+- **Recevoir, rotation automatique** : dès que l'adresse de réception affichée reçoit des fonds, le wallet passe à la suivante, jamais utilisée. Si l'écran Recevoir est ouvert, il affiche la nouvelle adresse avec un avertissement. Une adresse neuve par paiement reçu évite qu'un observateur relie vos paiements entre eux. Les anciennes adresses restent valides, suivies et comptées dans le solde. Après une restauration, la découverte reprend à la première adresse jamais utilisée. Testé sur testnet : 0,5 TKAS reçus sur l'adresse n° 0, écran ouvert, rotation immédiate vers la n° 1 ; puis 0,3 TKAS sur la n° 1, écran fermé, rotation vers la n° 2, conservée après rechargement.
+- **Nouvelle adresse** : le bouton génère aussi manuellement l'adresse suivante. Au plus 20 adresses inutilisées d'affilée, pour qu'une restauration ailleurs les retrouve toutes.
+- **Rendu de monnaie** : chaque envoi utilise une adresse de rendu neuve (déjà le cas avant).
 - **Écran Adresses** : liste des adresses suivies, avec le solde de chacune, la réception actuelle et le prochain rendu.
 - Seules des données publiques sont manipulées : les adresses sont dérivées de la clé publique du compte. Les index sont enregistrés localement (`kc.addrbook.v1`).
 

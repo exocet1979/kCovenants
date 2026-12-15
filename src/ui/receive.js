@@ -22,8 +22,9 @@ export function createReceiveScreen(root, { onNewAddress }) {
         <button class="btn btn-primary btn-block" data-copy>Copier l’adresse</button>
         <button class="btn btn-ghost btn-block" data-new>Nouvelle adresse</button>
         <small class="field-error" data-new-err hidden></small>
-        <p class="hint">Toutes les adresses du wallet restent valides et comptent dans le solde. Une adresse neuve par paiement
-          évite de relier vos transactions entre elles.</p>
+        <p class="inline-warn" data-rotated hidden role="status"></p>
+        <p class="hint">Dès qu’une adresse reçoit des fonds, le wallet en affiche automatiquement une neuve : vos paiements
+          ne sont pas reliés entre eux. Les anciennes adresses restent valides et comptent dans le solde.</p>
         <p class="hint" data-warn></p>
       </section>
     </div>
@@ -59,6 +60,7 @@ export function createReceiveScreen(root, { onNewAddress }) {
   });
 
   function show(entry) {
+    if (entry.address !== address) $('[data-address]').classList.remove('fresh');
     address = entry.address;
     $('[data-net]').textContent = `Adresse de réception n° ${entry.index} · ${networkId}`;
     $('[data-address]').innerHTML = escapeHtml(address);
@@ -69,10 +71,21 @@ export function createReceiveScreen(root, { onNewAddress }) {
       networkId = net;
       show(entry);
       $('[data-new-err]').hidden = true;
+      $('[data-rotated]').hidden = true;
       $('[data-warn]').textContent = net.startsWith('testnet')
         ? 'Réseau de test : n’envoyez que des KAS de test (TKAS) à cette adresse.'
         : 'Vérifiez toujours l’adresse complète avant de la communiquer.';
       el.hidden = false;
+    },
+    /** Rotation automatique pendant que l'écran est ouvert : affiche la nouvelle adresse et le signale. */
+    rotated(entry, fromIndex) {
+      if (el.hidden || entry.address === address) return;
+      show(entry);
+      const note = $('[data-rotated]');
+      note.textContent = `Fonds reçus sur l’adresse n° ${fromIndex}. Voici une adresse neuve pour votre prochain paiement (l’ancienne reste valide).`;
+      note.hidden = false;
+      const box = $('[data-address]');
+      box.classList.add('fresh');
     },
   };
 }
