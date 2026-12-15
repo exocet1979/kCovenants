@@ -124,18 +124,18 @@ const nodeScreen = createNodeScreen(document.body, {
 });
 
 const walletFlow = createWalletFlow(document.body, {
-  onCreated: (w) => { wallet = w; refreshWallet(); },
+  onCreated: (w) => { wallet = w; enterWallet(); },
 });
 
 const importFlow = createImportFlow(document.body, {
   connection,
   getNetworkId: () => settings.networkId,
-  onImported: (w) => { wallet = w; refreshWallet(); },
+  onImported: (w) => { wallet = w; enterWallet(); },
 });
 
 const walletsScreen = createWalletsScreen(document.body, {
   getNetworkId: () => settings.networkId,
-  onSwitch: (id) => { wallet = setActiveWallet(id); refreshWallet(); },
+  onSwitch: (id) => { wallet = setActiveWallet(id); enterWallet(); },
   onCreate: () => walletFlow.open(),
   onImport: () => importFlow.open(),
   onRenamed: () => { wallet = loadWallet(); shell.setWallet(wallet, book?.currentReceive ?? null); menu.setWallet(wallet, listWallets().length); },
@@ -354,7 +354,7 @@ const menu = createMenu(shell.settingsHost, {
   // les contrats en cours réapparaissent.
   onOpenWallets: () => walletsScreen.open(),
   // Supprime le wallet actif ; le suivant de la liste (s'il y en a) devient actif.
-  onDeleteWallet: () => { if (!wallet) return; clearAddressBook(wallet); deleteWallet(wallet.id); wallet = loadWallet(); refreshWallet(); },
+  onDeleteWallet: () => { if (!wallet) return; clearAddressBook(wallet); deleteWallet(wallet.id); wallet = loadWallet(); enterWallet(); },
   onToggleIndexer: (enabled) => {
     settings.historyIndexer = enabled;
     saveSettings(settings);
@@ -365,6 +365,12 @@ const menu = createMenu(shell.settingsHost, {
 menu.mountNode(document.getElementById('node-summary'));
 
 let walletSeq = 0;
+// Arrivée sur un autre wallet (changement, création, import, suppression) : on repart de l'accueil.
+function enterWallet() {
+  shell.showView('home');
+  return refreshWallet();
+}
+
 async function refreshWallet() {
   const seq = ++walletSeq;
   // Changement de wallet ou de réseau : l'ancien carnet ne doit plus rien déclencher, ni rester affiché.
