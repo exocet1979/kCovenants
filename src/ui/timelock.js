@@ -185,6 +185,7 @@ export function createTimeLockUI(root, { connection, getContext, onChanged }) {
     const fm = body.querySelector('[data-form]');
     const btn = fm.querySelector('button[type="submit"]');
     fm.ack.addEventListener('change', () => { btn.disabled = !fm.ack.checked; });
+    prepareBackup(lock, plan.networkId);
     body.querySelector('[data-dl]').addEventListener('click', () => download(lock, plan.networkId));
     fm.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -278,6 +279,7 @@ export function createTimeLockUI(root, { connection, getContext, onChanged }) {
              <button class="btn btn-primary btn-block" data-unlock>Débloquer vers mon wallet</button>`
           : `<button class="btn btn-primary btn-block" disabled>Débloquer (disponible après l’échéance)</button>`}
       </section>` : ''}`, close);
+    prepareBackup(lock, c.networkId);
     body.querySelector('[data-dl]').addEventListener('click', () => download(lock, c.networkId));
     body.querySelector('[data-copy]').addEventListener('click', async (e) => {
       try { await navigator.clipboard.writeText(lock.address); e.target.textContent = 'Copiée ✓'; } catch { e.target.textContent = 'Échec'; }
@@ -400,8 +402,22 @@ function timelineSvg(label = 'échéance', open = false) {
     </div>`;
 }
 
-function download(lock, networkId) {
-  const blob = new Blob([backupJson(lock, networkId)], { type: 'application/json' });
+// Sauvegarde préparée dès l'affichage (recompilation vérifiée + ABI), prête au moment du clic.
+const prepared = new Map();
+function prepareBackup(lock, networkId) {
+  const key = `${networkId}|${lock.address}`;
+  if (!prepared.has(key)) {
+    const p = backupJson(lock, networkId);
+    p.catch(() => prepared.delete(key));
+    prepared.set(key, p);
+  }
+  return prepared.get(key);
+}
+
+async function download(lock, networkId) {
+  let text;
+  try { text = await prepareBackup(lock, networkId); } catch (err) { alert(`Sauvegarde impossible : ${err?.message || err}`); return; }
+  const blob = new Blob([text], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

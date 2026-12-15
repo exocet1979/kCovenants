@@ -288,6 +288,40 @@ Bilan : 37 transitions interdites refusées, 10 opérations légitimes acceptée
 
 Limites connues, inhérentes à un wallet web : un ordinateur compromis (extension malveillante, logiciel espion) peut lire le mot de passe au moment de la saisie ; l'indexeur public voit les adresses consultées (désactivable dans le menu).
 
+## Conformité KCC (conventions Kaspa)
+
+Référence : [kaspanet/kccs](https://github.com/kaspanet/kccs) (KCC-1 et KCC-2 au statut Final, commit `1ed87ae`). KCC-20 (jetons fongibles) ne s'applique pas : l'app ne gère que des KAS.
+
+**KCC-1 (byte layouts et ABI)**, vérifié sur les cinq contrats :
+
+| Point KCC-1 | Résultat |
+|---|---|
+| §3.5.1 Tags de dispatch = `BLAKE3(FunctionSignature)[0:4]`, distincts | conformes : `unlock(sig)=3f64dcc7`, `unvault(sig)=a7f34235`, `complete(sig)=698b5ca9`, `recover(sig)=926fea0e`, `withdraw(sig)=80344ff1`, `pay(sig)=6d66d856`, `spend(sig)=bf4a1660`, `claim(sig)=dd9ab092` |
+| §3.6 Script de signature `PushMinimal(sig) ‖ OP_DATA_4 tag ‖ PushMinimal(R)`, push-only | conforme (codec officiel `encode_contract_entry_sig_script`) |
+| §3.6 Enveloppe P2SH v0 `OP_BLAKE2B OP_DATA_32 Blake2b(R) OP_EQUAL` | conforme (identique au SDK) |
+| §3.7 État : vault `bool unvaulting` en `PushExplicit` (`01 00` / `01 01`), plage 1+2 ; autres contrats sans état (0+0) | conforme |
+| §3.7.3 Hash de template | conforme (égal à celui du compilateur) |
+| §3.7.5 Continuation : « retrait en cours » = `prefix ‖ EncodeState(true) ‖ suffix` de « au coffre » | conforme |
+| §3.8 Rôles leader / delegator, §3.9 éléments virtuels | sans objet : aucun contrat n'utilise les Covenant ID KIP-20 ni d'état externe |
+
+**KCC-2 (schémas d'autorité)** : chaque rôle (owner, recovery, heir) utilise le schéma **fixe `0x00` p2pk-schnorr/v1**. La valeur est une clé publique x-only de 32 octets, et l'approbation est `checkSig` avec une signature SIGHASH_ALL, soit le contrôle minimal de KCC-2 §2.2. Les octets réservés `0x05`–`0x7f` et les schémas personnalisés sont refusés.
+
+**Changements apportés pour la conformité** :
+- `src/covenants/kcc1.js` : primitives KCC-1 indépendantes du compilateur (BLAKE3, BLAKE2b-256, PushMinimal / PushExplicit, encodage et décodage canoniques d'état, hash de template, continuation, enveloppe P2SH, vérification d'un programme et d'un script de signature).
+- `src/covenants/kcc2.js` : registre des schémas d'autorité, valeurs et contrôles de longueur.
+- `src/covenants/specs.js` : Program ABI déclaré de chaque contrat (entrées, état, racines immuables typées, autorités KCC-2).
+- `src/covenants/program.js` : couche commune par laquelle passent les cinq contrats. Rien n'est déposé ni signé si le programme, l'enveloppe P2SH, les autorités ou le script de signature s'écartent de KCC-1 / KCC-2.
+- Le vault ne s'appuie plus sur des octets codés en dur (`6b01…`) : la transition `unvault` est vérifiée comme continuation KCC-1.
+- Les sauvegardes contiennent un champ `abi` (KCC-1 + KCC-2) : entrées et tags, layout d'état, hash de template, scripts publics, autorités. Un wallet, un indexeur ou un explorer peut ainsi décoder les dépenses sans le code de l'app. À l'import, un `abi` présent doit correspondre au contrat recompilé ; les anciennes sauvegardes sans `abi` restent acceptées.
+
+**Contrôle** : `node tools/kcc-conformance.mjs` rejoue 114 vecteurs officiels KCC-1 / KCC-2 (copiés dans `tools/kcc-vectors/`, licence CC0). Il vérifie aussi en 64 points les contrats compilés : tags, scripts de signature, P2SH comparé au SDK, état, template, continuation du vault et autorités. Le BLAKE3 multi-chunk est contrôlé contre le compilateur Rust.
+
+Testé sur testnet-10 après refactorisation (15 décembre 2026), avec le vault :
+- dépôt de 0,5 TKAS (`7690fd4e…`) ;
+- `unvault` signé par owner (`d4a5f6c8…`) ;
+- `recover` signé par une clé étrangère : refusé par le réseau ;
+- `recover` signé par la clé de récupération : accepté (`8708de5a…`).
+
 ## En ligne
 
 - Application : https://k-covenants.vercel.app (Vercel, redéployée à chaque push sur `main`)
@@ -311,4 +345,6 @@ Puis ouvrir http://localhost:5173. Pour tester le build de production en local :
 - `src/node/connection.js` : `NodeConnection` (connexion, vérification, reconnexion, abonnements).
 - `src/ui/` : écrans (accueil, nœud).
 - `src/wallet/` : génération, dérivation, chiffrement et stockage du wallet.
+- `src/covenants/` : contrats Silverscript (`*.sil`), leur logique de transaction, et la couche de conformité KCC (`kcc1.js`, `kcc2.js`, `specs.js`, `program.js`).
+- `tools/kcc-conformance.mjs` : contrôle de conformité KCC-1 / KCC-2 (vecteurs officiels dans `tools/kcc-vectors/`).
 - `src/settings.js` : préférences non sensibles.

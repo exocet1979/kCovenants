@@ -5,14 +5,15 @@
 // - owner    : clé publique Schnorr (x-only, 32 octets) de l'adresse de réception n° 0 du wallet.
 // - unlockAt : date de déblocage, en millisecondes Unix.
 //
-// Dépense (déblocage) : script de signature = signature + tag de dispatch de l'entrée `unlock`
-// + redeem script (codec officiel). La transaction porte lockTime = unlockAt et sequence = 0 sur ses
+// Dépense (déblocage) : script de signature KCC-1 = PushMinimal(signature) || OP_DATA_4 tag de dispatch de
+// `unlock(sig)` || PushMinimal(redeem script), produit par le codec officiel puis vérifié (program.js). La transaction porte lockTime = unlockAt et sequence = 0 sur ses
 // entrées, comme l'exige OP_CHECKLOCKTIMEVERIFY ; le nœud ne l'accepte que lorsque le temps médian
 // passé du réseau dépasse unlockAt.
 
 import source from './timelock.sil?raw';
 import { loadKaspa } from '../node/kaspa.js';
-import { loadSilver } from './silver.js';
+import { compileProgram, entrySigScript, placeholderSigScript as placeholderFor, programAbi, COMPILER } from './program.js';
+import { CONTRACT_SPECS } from './specs.js';
 import { withKeys } from '../wallet/wallet.js';
 import { SendError } from '../wallet/send.js';
 
@@ -21,6 +22,7 @@ export const CONTRACT = 'TimeLock';
 export const ENTRY = 'unlock';
 export const LOCK_TIME_THRESHOLD = 500_000_000_000; // ms, défini par le consensus Kaspa
 export const OWNER = Object.freeze({ branch: 'receive', index: 0 });
+export const SPEC = CONTRACT_SPECS.timelock;
 
 /** Clé publique x-only (hex, 32 octets) du propriétaire : adresse de réception n° 0. */
 export async function ownerPubkeyHex(wallet) {
@@ -49,17 +51,14 @@ const bytesToHex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).
  * @returns {Promise<{ artifact: string, redeemHex: string, address: string, ownerPubkey: string }>}
  */
 export async function buildTimeLock(wallet, networkId, unlockAt) {
+  return buildFor(await ownerPubkeyHex(wallet), networkId, unlockAt);
+}
+
+async function buildFor(ownerPubkey, networkId, unlockAt) {
   if (!Number.isSafeInteger(unlockAt) || unlockAt < LOCK_TIME_THRESHOLD) throw new SendError('Date de déblocage invalide.', 'date');
-  const ownerPubkey = await ownerPubkeyHex(wallet);
-  const silver = await loadSilver();
   const args = [{ kind: 'bytes', value: hexToBytes(ownerPubkey) }, { kind: 'int', value: unlockAt }];
-  const artifact = silver.compileContract(TIMELOCK_SOURCE, JSON.stringify(args));
-  const redeem = silver.contractBytecode(artifact, CONTRACT);
-  const { payToScriptHashScript, addressFromScriptPublicKey } = await loadKaspa();
-  const spk = payToScriptHashScript(redeem);
-  const address = addressFromScriptPublicKey(spk, networkId)?.toString();
-  if (!address) throw new Error('Adresse du contrat impossible à calculer.');
-  return { artifact, redeemHex: bytesToHex(redeem), address, ownerPubkey };
+  const built = await compileProgram(SPEC, TIMELOCK_SOURCE, args, networkId);
+  return { ...built, ownerPubkey };
 }
 
 /** Fonds actuellement verrouillés à l'adresse d'un time-lock. */
@@ -94,11 +93,7 @@ async function buildUnlockTx({ entries, total, unlockAt, destination, fee, sigSc
   });
 }
 
-async function placeholderSigScript(artifact) {
-  const silver = await loadSilver();
-  const args = JSON.stringify([{ kind: 'bytes', value: new Array(65).fill(0) }]);
-  return bytesToHex(silver.p2shEntrySigScript(artifact, CONTRACT, ENTRY, args));
-}
+const placeholderSigScript = (artifact) => placeholderFor(SPEC, artifact, ENTRY);
 
 async function estimateFee({ networkId, entries, total, unlockAt, destination, artifact, feeRate }) {
   const { calculateTransactionMass } = await loadKaspa();
@@ -147,7 +142,6 @@ export async function executeUnlock({ connection, wallet, book, plan, password }
   if (total !== plan.total) throw new SendError('Le montant verrouillé a changé depuis le récapitulatif.', 'changed');
 
   const { createInputSignature } = await loadKaspa();
-  const silver = await loadSilver();
   const ph = await placeholderSigScript(built.artifact);
   const base = { entries, total, unlockAt: plan.lock.unlockAt, destination: plan.destination, fee: plan.fee };
   const unsigned = await buildUnlockTx({ ...base, sigScripts: entries.map(() => ph) });
@@ -156,16 +150,15 @@ export async function executeUnlock({ connection, wallet, book, plan, password }
   return withKeys(password, { networkId: plan.networkId, entries: [ownerEntry] }, async ([key]) => {
     let signed;
     try {
-      const sigScripts = entries.map((_, i) => {
+      const sigScripts = await Promise.all(entries.map((_, i) => {
         // createInputSignature renvoie la signature Schnorr + octet de sighash (65 octets), précédée
         // de son opcode de push (0x41) : le contrat attend les 65 octets bruts.
         let sig = hexToBytes(createInputSignature(unsigned, i, key));
         if (sig.length === 66 && sig[0] === 0x41) sig = sig.slice(1);
         if (sig.length !== 65) throw new Error(`Signature de taille inattendue (${sig.length} octets).`);
         if (sig[64] !== 0x01) throw new Error('Signature inattendue : seul SIGHASH_ALL est accepté. Opération annulée.');
-        const args = JSON.stringify([{ kind: 'bytes', value: sig }]);
-        return bytesToHex(silver.p2shEntrySigScript(built.artifact, CONTRACT, ENTRY, args));
-      });
+        return entrySigScript(SPEC, built.artifact, ENTRY, sig);
+      }));
       signed = await buildUnlockTx({ ...base, sigScripts });
       const { transactionId } = await rpc.submitTransaction({ transaction: signed, allowOrphan: false });
       return { txid: String(transactionId) };
@@ -181,8 +174,13 @@ export async function executeUnlock({ connection, wallet, book, plan, password }
   });
 }
 
-/** Sauvegarde publique d'un time-lock : suffisante, avec la phrase de récupération, pour le retrouver. */
-export function backupJson(lock, networkId) {
+/**
+ * Sauvegarde publique d'un time-lock : suffisante, avec la phrase de récupération, pour le retrouver.
+ * Contient aussi le Program ABI KCC-1 / KCC-2, recalculé à partir d'une recompilation vérifiée.
+ */
+export async function backupJson(lock, networkId) {
+  const built = await buildFor(lock.ownerPubkey, networkId, lock.unlockAt);
+  if (built.address !== lock.address) throw new SendError('Le contrat recompilé ne correspond pas à l’adresse enregistrée.');
   return JSON.stringify({
     kind: 'kcovenants.timelock.v1',
     network: networkId,
@@ -192,7 +190,8 @@ export function backupJson(lock, networkId) {
     unlockAt: lock.unlockAt,
     unlockAtIso: new Date(lock.unlockAt).toISOString(),
     source: TIMELOCK_SOURCE,
-    compiler: 'kaspanet/silverscript@7eb04634bfbae5350c1808efc7e34c4efa7f93af',
+    compiler: COMPILER,
+    abi: programAbi(SPEC, [built]),
   }, null, 2);
 }
 

@@ -8,7 +8,8 @@
 
 import source from './whitelist.sil?raw';
 import { loadKaspa } from '../node/kaspa.js';
-import { loadSilver } from './silver.js';
+import { compileProgram, entrySigScript, placeholderSigScript, programAbi, checkImportedAbi } from './program.js';
+import { CONTRACT_SPECS } from './specs.js';
 import { withKeys } from '../wallet/wallet.js';
 import { SendError, validateRecipient } from '../wallet/send.js';
 import { formatKas, unitFor } from '../wallet/balance.js';
@@ -17,7 +18,8 @@ import { pubkeyFromAddress, rawSignature, COMPILER } from './vault.js';
 
 // Fins de ligne normalisées : le source est identique quel que soit le poste de build (Git convertit CRLF/LF).
 export const WHITELIST_SOURCE = source.replace(/\r\n/g, '\n');
-export const CONTRACT = 'Whitelist';
+export const SPEC = CONTRACT_SPECS.whitelist;
+export const CONTRACT = SPEC.contract;
 export const MAX_DESTINATIONS = 3;
 // Plafond de frais par transaction, inscrit dans le contrat. Sur testnet le minimum est 100 sompi/gramme
 // (100 × mainnet) et la masse de stockage KIP-9 d'une sortie de 0,2 KAS dépasse 50 000 grammes.
@@ -61,8 +63,6 @@ const paramsOf = (v) => ({ ownerPubkey: v.ownerPubkey, recoveryPubkey: v.recover
 /** Compile le contrat et calcule son adresse P2SH. Les emplacements inutilisés reprennent la première destination. */
 export async function buildWhitelist(p, networkId) {
   checkParams(p, networkId);
-  const silver = await loadSilver();
-  const { payToScriptHashScript, addressFromScriptPublicKey } = await loadKaspa();
   const slot = (i) => hexToBytes((p.allowed[i] ?? p.allowed[0]).spk);
   const args = [
     { kind: 'bytes', value: hexToBytes(p.ownerPubkey) },
@@ -72,11 +72,8 @@ export async function buildWhitelist(p, networkId) {
     { kind: 'bytes', value: slot(2) },
     { kind: 'int', value: Number(p.maxFee) },
   ];
-  const artifact = silver.compileContract(WHITELIST_SOURCE, JSON.stringify(args));
-  const redeem = silver.contractBytecode(artifact, CONTRACT);
-  const address = addressFromScriptPublicKey(payToScriptHashScript(redeem), networkId)?.toString();
-  if (!address) throw new Error('Adresse du contrat impossible à calculer.');
-  return { artifact, redeemHex: bytesToHex(redeem), address };
+  // Programme vérifié KCC-1, autorités vérifiées KCC-2, enveloppe P2SH contrôlée (program.js).
+  return compileProgram(SPEC, WHITELIST_SOURCE, args, networkId);
 }
 
 const cleanLabel = (x) => String(x ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
@@ -155,11 +152,8 @@ async function buildTx(ins, outs) {
   });
 }
 
-async function sigScriptFor(artifact, entryName, sigBytes) {
-  const silver = await loadSilver();
-  return bytesToHex(silver.p2shEntrySigScript(artifact, CONTRACT, entryName, JSON.stringify([{ kind: 'bytes', value: sigBytes }])));
-}
-const placeholder = (artifact, entryName) => sigScriptFor(artifact, entryName, new Array(65).fill(0));
+const sigScriptFor = (artifact, entryName, sigBytes) => entrySigScript(SPEC, artifact, entryName, sigBytes);
+const placeholder = (artifact, entryName) => placeholderSigScript(SPEC, artifact, entryName);
 
 async function estimate(networkId, ins, outputsFor, feeRate) {
   const { calculateTransactionMass } = await loadKaspa();
@@ -299,7 +293,8 @@ export async function executeWithWallet({ connection, plan, wallet, book, passwo
 
 // --- Sauvegarde / import -----------------------------------------------------------------
 
-export function backupJson(v, networkId) {
+export async function backupJson(v, networkId) {
+  const built = await verifiedBuild(v, networkId);
   return JSON.stringify({
     kind: 'kcovenants.whitelist.v1',
     network: networkId,
@@ -311,6 +306,7 @@ export function backupJson(v, networkId) {
     maxFee: String(v.maxFee),
     source: WHITELIST_SOURCE,
     compiler: COMPILER,
+    abi: programAbi(SPEC, [built]),
   }, null, 2);
 }
 
@@ -334,6 +330,7 @@ export async function importBackup(text, networkId) {
   };
   const built = await buildWhitelist(p, networkId);
   if (built.address !== j.address) throw new SendError('L’adresse de la sauvegarde ne correspond pas au contrat recompilé. Import refusé.');
+  try { checkImportedAbi(j.abi, programAbi(SPEC, [built])); } catch (err) { throw new SendError(err.message); }
   return whitelistRecord(p, built, { imported: true });
 }
 

@@ -26,11 +26,17 @@ export function backupActionsHtml({ compact = false } = {}) {
 
 /**
  * Branche les actions sur `root` (élément contenant backupActionsHtml()).
- * @param {{ json: () => string, filename: string, label: string }} opts
+ * @param {{ json: () => string|Promise<string>, filename: string, label: string }} opts
+ * `json` peut être asynchrone (recompilation vérifiée + ABI) : il est lancé dès l'affichage, pour que le contenu
+ * soit prêt au moment du clic (Safari n'autorise le partage / l'enregistrement que juste après le geste).
  */
-export function bindBackupActions(root, { json, filename, label }) {
+export function bindBackupActions(root, { json: makeJson, filename, label }) {
   const box = root.querySelector('[data-backup]');
   if (!box) return;
+  let ready = null;
+  const pending = Promise.resolve().then(makeJson).then((t) => { ready = t; return t; });
+  pending.catch(() => { /* l'erreur est affichée au clic */ });
+  const json = async () => ready ?? pending;
   const status = box.querySelector('[data-bk-status]');
   const form = box.querySelector('[data-bk-mail]');
   const say = (msg, err = false) => {
@@ -42,7 +48,7 @@ export function bindBackupActions(root, { json, filename, label }) {
 
   box.querySelector('[data-bk-save]').addEventListener('click', async () => {
     try {
-      const how = await saveToFolder(json(), filename);
+      const how = await saveToFolder(ready ?? await json(), filename);
       say(how === 'picker' ? `Enregistrée : ${filename}`
         : how === 'share' ? `Si vous avez choisi « Enregistrer dans Fichiers », la sauvegarde ${filename} est dans le dossier choisi.`
         : `Téléchargée : ${filename} (dossier de téléchargement du navigateur).`);
@@ -63,7 +69,7 @@ export function bindBackupActions(root, { json, filename, label }) {
     if (!EMAIL_RE.test(to)) { form.email.classList.add('invalid'); say('Adresse email invalide.', true); form.email.focus(); return; }
     form.email.classList.remove('invalid');
     try { localStorage.setItem(EMAIL_KEY, to); } catch { /* ignore */ }
-    const text = json();
+    const text = ready ?? await json();
     const subject = `Sauvegarde kCovenants – ${label}`;
     const body = `Sauvegarde kCovenants (${label}) : fichier ${filename}.\n`
       + 'Pour l’importer : kCovenants → « Importer une sauvegarde » → choisir le fichier, ou coller son contenu.\n'

@@ -11,7 +11,8 @@
 
 import source from './limit.sil?raw';
 import { loadKaspa } from '../node/kaspa.js';
-import { loadSilver } from './silver.js';
+import { compileProgram, entrySigScript, placeholderSigScript, programAbi, checkImportedAbi } from './program.js';
+import { CONTRACT_SPECS } from './specs.js';
 import { withKeys } from '../wallet/wallet.js';
 import { SendError, parseKasAmount } from '../wallet/send.js';
 import { formatKas, unitFor } from '../wallet/balance.js';
@@ -20,7 +21,8 @@ import { pubkeyFromAddress, rawSignature, delayToDaa, MAX_DELAY_DAA, COMPILER, D
 
 // Fins de ligne normalisées : le source est identique quel que soit le poste de build (Git convertit CRLF/LF).
 export const LIMIT_SOURCE = source.replace(/\r\n/g, '\n');
-export const CONTRACT = 'SpendingLimit';
+export const SPEC = CONTRACT_SPECS.limit;
+export const CONTRACT = SPEC.contract;
 export const MIN_AMOUNT = 20_000_000n;   // 0,2 KAS : sortie minimale (au-dessous, la masse de stockage KIP-9 explose)
 export const MAX_INPUTS = 40;
 
@@ -43,19 +45,14 @@ function checkParams(p) {
  */
 export async function buildLimit(p, networkId) {
   checkParams(p);
-  const silver = await loadSilver();
-  const { payToScriptHashScript, addressFromScriptPublicKey } = await loadKaspa();
   const args = [
     { kind: 'bytes', value: hexToBytes(p.ownerPubkey) },
     { kind: 'bytes', value: hexToBytes(p.recoveryPubkey) },
     { kind: 'int', value: Number(p.maxPerPeriod) },
     { kind: 'int', value: p.periodDaa },
   ];
-  const artifact = silver.compileContract(LIMIT_SOURCE, JSON.stringify(args));
-  const redeem = silver.contractBytecode(artifact, CONTRACT);
-  const address = addressFromScriptPublicKey(payToScriptHashScript(redeem), networkId)?.toString();
-  if (!address) throw new Error('Adresse du contrat impossible à calculer.');
-  return { artifact, redeemHex: bytesToHex(redeem), address };
+  // Programme vérifié KCC-1, autorités vérifiées KCC-2, enveloppe P2SH contrôlée (program.js).
+  return compileProgram(SPEC, LIMIT_SOURCE, args, networkId);
 }
 
 export async function newLimitParams(wallet, { recoveryAddress, maxKas, periodMs }, networkId) {
@@ -139,11 +136,8 @@ async function buildTx(ins, outs) {
   });
 }
 
-async function sigScriptFor(artifact, entryName, sigBytes) {
-  const silver = await loadSilver();
-  return bytesToHex(silver.p2shEntrySigScript(artifact, CONTRACT, entryName, JSON.stringify([{ kind: 'bytes', value: sigBytes }])));
-}
-const placeholder = (artifact, entryName) => sigScriptFor(artifact, entryName, new Array(65).fill(0));
+const sigScriptFor = (artifact, entryName, sigBytes) => entrySigScript(SPEC, artifact, entryName, sigBytes);
+const placeholder = (artifact, entryName) => placeholderSigScript(SPEC, artifact, entryName);
 
 async function estimate(networkId, ins, outputsFor, feeRate) {
   const { calculateTransactionMass } = await loadKaspa();
@@ -259,7 +253,8 @@ export async function executeWithWallet({ connection, plan, wallet, book, passwo
 
 // --- Sauvegarde / import -----------------------------------------------------------------
 
-export function backupJson(v, networkId) {
+export async function backupJson(v, networkId) {
+  const built = await verifiedBuild(v, networkId);
   return JSON.stringify({
     kind: 'kcovenants.limit.v1',
     network: networkId,
@@ -272,6 +267,7 @@ export function backupJson(v, networkId) {
     periodApprox: `≈ ${Math.round(daaToMs(v.periodDaa) / 60_000)} min à ${DAA_PER_SECOND} DAA/s`,
     source: LIMIT_SOURCE,
     compiler: COMPILER,
+    abi: programAbi(SPEC, [built]),
   }, null, 2);
 }
 
@@ -289,6 +285,7 @@ export async function importBackup(text, networkId) {
   };
   const built = await buildLimit(p, networkId);
   if (built.address !== j.address) throw new SendError('L’adresse de la sauvegarde ne correspond pas au contrat recompilé. Import refusé.');
+  try { checkImportedAbi(j.abi, programAbi(SPEC, [built])); } catch (err) { throw new SendError(err.message); }
   return limitRecord(p, built, { imported: true });
 }
 

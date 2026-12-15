@@ -16,21 +16,24 @@
 
 import source from './vault.sil?raw';
 import { loadKaspa } from '../node/kaspa.js';
-import { loadSilver } from './silver.js';
+import { compileProgram, entrySigScript, placeholderSigScript, programAbi, checkImportedAbi, COMPILER } from './program.js';
+import { continuationProgram, bytesToHex as hex } from './kcc1.js';
+import { CONTRACT_SPECS } from './specs.js';
 import { withKeys } from '../wallet/wallet.js';
 import { SendError } from '../wallet/send.js';
 import { ownerPubkeyHex, OWNER } from './timelock.js';
 
 // Fins de ligne normalisées : le source est identique quel que soit le poste de build (Git convertit CRLF/LF).
 export const VAULT_SOURCE = source.replace(/\r\n/g, '\n');
-export const CONTRACT = 'RecoveryVault';
+export const SPEC = CONTRACT_SPECS.vault;
+export const CONTRACT = SPEC.contract;
 export const DAA_PER_SECOND = 10;            // Kaspa : 10 blocs par seconde (mesuré sur testnet-10)
 export const MAX_FEE_PER_INPUT = 1_000_000n; // sompi (0,01 KAS) : frais maximum par entrée lors de l'unvault.
 // Sur testnet-10, le minimum est de 100 sompi/gramme et une entrée de vault pèse ≈ 1 970 g (≈ 0,002 KAS) : marge ×5.
 export const MIN_UNVAULT_ENTRY = 10_000_000n; // 0,1 KAS : un dépôt plus petit n'est pas retiré (protège contre la poussière)
 export const MAX_INPUTS = 40;                // ≈ 1 970 g par entrée : reste sous la masse maximale d'une transaction
 export const MAX_DELAY_DAA = 2 ** 32 - 1;    // borne imposée par le compilateur pour this.ageDaa
-export const COMPILER = 'kaspanet/silverscript@7eb04634bfbae5350c1808efc7e34c4efa7f93af';
+export { COMPILER };
 
 const hexToBytes = (h) => Array.from({ length: h.length / 2 }, (_, i) => parseInt(h.slice(i * 2, i * 2 + 2), 16));
 const bytesToHex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
@@ -80,25 +83,23 @@ function checkParams(p) {
 
 /**
  * Compile le contrat dans ses deux états et calcule les deux adresses P2SH.
+ * Chaque programme est vérifié selon KCC-1 (program.js), puis la transition `unvault` l'est aussi :
+ * l'adresse « retrait en cours » DOIT être la continuation KCC-1 §3.7.5 de l'adresse « au coffre »
+ *   R_next = template.prefix || EncodeState({ unvaulting: true }) || template.suffix
+ * c'est-à-dire le même template (même hash) avec le seul champ d'état `unvaulting` changé.
  * @param {{ ownerPubkey: string, recoveryPubkey: string, delayDaa: number, maxFee: string|bigint }} p
  */
 export async function buildVault(p, networkId) {
   checkParams(p);
-  const silver = await loadSilver();
-  const { payToScriptHashScript, addressFromScriptPublicKey } = await loadKaspa();
   const out = {};
   for (const [name, unvaulting] of [['vaulted', false], ['unvaulting', true]]) {
-    const artifact = silver.compileContract(VAULT_SOURCE, JSON.stringify(constructorArgs(p, unvaulting)));
-    const redeem = silver.contractBytecode(artifact, CONTRACT);
-    const address = addressFromScriptPublicKey(payToScriptHashScript(redeem), networkId)?.toString();
-    if (!address) throw new Error('Adresse du contrat impossible à calculer.');
-    out[name] = { artifact, redeemHex: bytesToHex(redeem), address };
+    out[name] = await compileProgram(SPEC, VAULT_SOURCE, constructorArgs(p, unvaulting), networkId);
   }
-  // Contrôle de cohérence : les deux états ne diffèrent que par l'octet d'état (préfixe « 6b 01 0X 6c »).
-  const a = out.vaulted.redeemHex;
-  const b = out.unvaulting.redeemHex;
-  if (a.length !== b.length || a.slice(0, 4) !== '6b01' || a.slice(6) !== b.slice(6) || a.slice(4, 6) !== '00' || b.slice(4, 6) !== '01') {
-    throw new Error('Bytecode du vault inattendu. Opération bloquée.');
+  const a = out.vaulted.program;
+  const b = out.unvaulting.program;
+  const next = continuationProgram(a.template.prefix, [{ type: 'bool', value: true }], a.template.suffix);
+  if (a.state.values[0] !== false || b.state.values[0] !== true || a.template.hash !== b.template.hash || hex(next) !== b.programHex) {
+    throw new Error('KCC-1 : la transition « unvault » ne produit pas la continuation attendue. Opération bloquée.');
   }
   return { ...out, vaultAddress: out.vaulted.address, unvaultingAddress: out.unvaulting.address };
 }
@@ -195,12 +196,8 @@ async function buildTx(ins, outs) {
   });
 }
 
-async function sigScriptFor(artifact, entryName, sigBytes) {
-  const silver = await loadSilver();
-  const args = JSON.stringify([{ kind: 'bytes', value: sigBytes }]);
-  return bytesToHex(silver.p2shEntrySigScript(artifact, CONTRACT, entryName, args));
-}
-const placeholder = (artifact, entryName) => sigScriptFor(artifact, entryName, new Array(65).fill(0));
+const sigScriptFor = (artifact, entryName, sigBytes) => entrySigScript(SPEC, artifact, entryName, sigBytes);
+const placeholder = (artifact, entryName) => placeholderSigScript(SPEC, artifact, entryName);
 
 /**
  * Description d'une dépense : pour chaque entrée, l'artefact (état) et l'entrée du contrat appelée.
@@ -381,7 +378,8 @@ export function rawSignature(hex) {
 
 // --- Sauvegarde / import ----------------------------------------------------------------
 
-export function backupJson(v, networkId) {
+export async function backupJson(v, networkId) {
+  const built = await verifiedBuild(v, networkId);
   return JSON.stringify({
     kind: 'kcovenants.vault.v1',
     network: networkId,
@@ -395,6 +393,7 @@ export function backupJson(v, networkId) {
     maxFeePerInput: String(v.maxFee),
     source: VAULT_SOURCE,
     compiler: COMPILER,
+    abi: programAbi(SPEC, [built.vaulted, built.unvaulting]),
   }, null, 2);
 }
 
@@ -415,6 +414,7 @@ export async function importBackup(text, networkId) {
   if (built.vaultAddress !== j.vaultAddress || built.unvaultingAddress !== j.unvaultingAddress) {
     throw new SendError('Les adresses de la sauvegarde ne correspondent pas au contrat recompilé. Import refusé.');
   }
+  try { checkImportedAbi(j.abi, programAbi(SPEC, [built.vaulted, built.unvaulting])); } catch (err) { throw new SendError(err.message); }
   return vaultRecord(p, built, { imported: true });
 }
 
