@@ -311,7 +311,9 @@ export function renderShell(root, { onOpenNode, onConnect, onCreateWallet, onImp
         default: text.textContent = '';
       }
     },
-    setWallet(wallet, address) {
+    /** @param {{address: string, index: number}|null} receive adresse de réception actuelle (suit la rotation) */
+    setWallet(wallet, receive) {
+      const address = receive?.address ?? null;
       $('#wallet-banner').hidden = !!wallet;
       $('#receive-btn').disabled = !wallet;
       $('#send-btn').disabled = !wallet;
@@ -321,7 +323,7 @@ export function renderShell(root, { onOpenNode, onConnect, onCreateWallet, onImp
       $('#account-sub').textContent = wallet
         ? (address ? shortAddress(address) : '…')
         : 'Aucun wallet configuré';
-      $('#account-sub').title = address || '';
+      $('#account-sub').title = address ? `Adresse de réception n° ${receive.index} : ${address}` : '';
       $('#addr-summary').hidden = !wallet;
       $('#new-timelock').disabled = !wallet;
       $('#new-vault').disabled = !wallet;
@@ -389,6 +391,15 @@ export function renderShell(root, { onOpenNode, onConnect, onCreateWallet, onImp
       if (!tot) { tot = document.createElement('div'); tot.className = 'cov-total'; list.appendChild(tot); }
       tot.textContent = total > 0n ? `${format(total)} ${unit} sous covenant (non compris dans le solde)` : '';
       $('#home-cov-total').textContent = total > 0n ? `${format(total)} ${unit}` : '—';
+    },
+    /** Rotation de l'adresse de réception : met à jour la barre supérieure. */
+    setReceive(receive) {
+      if (!receive?.address) return;
+      const sub = $('#account-sub');
+      const text = shortAddress(receive.address);
+      if (sub.textContent === text) return;
+      sub.textContent = text;
+      sub.title = `Adresse de réception n° ${receive.index} : ${receive.address}`;
     },
     setAddressSummary(text) { $('#addr-summary-line').textContent = text; },
     update(state) {

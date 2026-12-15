@@ -138,7 +138,7 @@ const walletsScreen = createWalletsScreen(document.body, {
   onSwitch: (id) => { wallet = setActiveWallet(id); refreshWallet(); },
   onCreate: () => walletFlow.open(),
   onImport: () => importFlow.open(),
-  onRenamed: () => { wallet = loadWallet(); shell.setWallet(wallet, address); menu.setWallet(wallet, listWallets().length); },
+  onRenamed: () => { wallet = loadWallet(); shell.setWallet(wallet, book?.currentReceive ?? null); menu.setWallet(wallet, listWallets().length); },
 });
 
 const newAddress = () => book.newReceiveAddress();
@@ -379,7 +379,7 @@ async function refreshWallet() {
   discovered = null;
   address = book ? book.cache.receive[0] : null;
   if (book) book.addEventListener('change', onBookChange);
-  shell.setWallet(wallet, address);
+  shell.setWallet(wallet, book ? book.currentReceive : null);
   menu.setWallet(wallet, listWallets().length);
   await onBookChange();
   refreshLocks();
@@ -389,6 +389,7 @@ async function refreshWallet() {
 async function onBookChange(e) {
   const rotatedFrom = e?.detail?.rotatedFrom;
   if (book && rotatedFrom != null) receive.rotated(book.currentReceive, rotatedFrom);
+  if (book) shell.setReceive(book.currentReceive);
   configureHistory();
   updateAddressSummary();
   addressesScreen.refresh();
