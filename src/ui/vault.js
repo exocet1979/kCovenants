@@ -5,11 +5,12 @@ import { prepareSend, executeSend, getFeeTiers, parseKasAmount, SendError } from
 import { WrongPasswordError } from '../wallet/vault-crypto.js';
 import { formatKas, unitFor } from '../wallet/balance.js';
 import {
-  VAULT_SOURCE, buildVault, newVaultParams, vaultRecord, vaultState, roleOf, planUnvault, planComplete, planRecover,
+  VAULT_SOURCE, sourceOf, buildVault, newVaultParams, vaultRecord, vaultState, roleOf, planUnvault, planComplete, planRecover,
   executeWithWallet, backupJson, importBackup, daaToMs,
 } from '../covenants/vault.js';
 import { saveVault, removeVault } from '../covenants/registry.js';
 import { longDate, relative } from './timelock.js';
+import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.js';
 import { escapeHtml } from './status.js';
 import { backupActionsHtml, bindBackupActions } from './backup-file.js';
 
@@ -135,7 +136,7 @@ export function createVaultUI(root, { connection, getContext, onChanged }) {
         const built = await buildVault(params, c.networkId);
         btn.textContent = 'Estimation…';
         const plan = await prepareSend({
-          connection, book: c.book, to: built.vaultAddress, amount: fm.amount.value, max: false, feeRate: await feeRate(), networkId: c.networkId,
+          connection, book: c.book, to: built.vaultAddress, amount: fm.amount.value, max: false, feeRate: await feeRate(), networkId: c.networkId, genesis: true,
         });
         busy = false;
         renderCreateReview({ plan, params, built });
@@ -177,7 +178,9 @@ export function createVaultUI(root, { connection, getContext, onChanged }) {
           <dt>Solde disponible après</dt><dd>${formatKas(plan.remaining)} ${u}</dd>
           <dt>Adresse du vault</dt><dd class="mono small" title="${escapeHtml(built.vaultAddress)}">${escapeHtml(shortAddr(built.vaultAddress))}</dd>
           <dt>Réseau</dt><dd>${escapeHtml(plan.networkId)}</dd>
+          ${genesisRow(plan)}
         </dl>
+        ${GENESIS_HINT}
         <details class="source"><summary>Voir le contrat Silverscript</summary><pre class="mono small">${escapeHtml(VAULT_SOURCE)}</pre></details>
       </section>
       <section class="card prose">
@@ -214,7 +217,7 @@ export function createVaultUI(root, { connection, getContext, onChanged }) {
       saveVault(c.address, c.networkId, { ...vault, status: 'pending' });
       try {
         const res = await executeSend({ connection, book: c.book, plan, password: pw });
-        saveVault(c.address, c.networkId, { ...vault, status: 'funded', fundTxId: res.finalTxId });
+        saveVault(c.address, c.networkId, { ...vault, status: 'funded', fundTxId: res.finalTxId, covenantId: res.covenantId ?? undefined });
         busy = false;
         onChanged?.({ sent: res, plan });
         renderCreateDone(vault, res);
@@ -242,6 +245,7 @@ export function createVaultUI(root, { connection, getContext, onChanged }) {
           puisse surveiller et protéger ce vault.</p>
         ${backupActionsHtml()}
         <div class="field"><span class="muted">Transaction</span><div class="address mono small">${escapeHtml(res.finalTxId)}</div></div>
+        ${doneRow(res)}
         <button class="btn btn-primary btn-block" data-close>Terminé</button>
       </section>`, close);
     bindBackup(body, vault, ctx().networkId);
@@ -344,11 +348,12 @@ export function createVaultUI(root, { connection, getContext, onChanged }) {
           <dt>Délai d’opposition</dt><dd>${escapeHtml(delayTxt)} (${vault.delayDaa.toLocaleString('fr-FR')} DAA)</dd>
           <dt>Adresse du vault</dt><dd class="mono small" title="${escapeHtml(vault.address)}">${escapeHtml(shortAddr(vault.address))}</dd>
           <dt>Adresse de retrait</dt><dd class="mono small" title="${escapeHtml(vault.unvaultingAddress)}">${escapeHtml(shortAddr(vault.unvaultingAddress))}</dd>
+          ${covenantIdRows(vault, st ? [...st.vaulted.entries, ...st.unvaulting.entries] : null)}
           ${vault.recoveryAddress ? `<dt>Récupération</dt><dd class="mono small" title="${escapeHtml(vault.recoveryAddress)}">${escapeHtml(shortAddr(vault.recoveryAddress))}</dd>` : ''}
           ${vault.lastTxId ? `<dt>Dernière opération</dt><dd class="mono small">${escapeHtml(vault.lastTxId.slice(0, 16))}…</dd>` : ''}
         </dl>
         ${error ? `<div class="inline-error">${escapeHtml(error)}</div>` : ''}
-        <details class="source"><summary>Voir le contrat Silverscript</summary><pre class="mono small">${escapeHtml(VAULT_SOURCE)}</pre></details>
+        <details class="source"><summary>Voir le contrat Silverscript</summary><pre class="mono small">${escapeHtml(sourceOf(vault))}</pre></details>
         <strong class="small">Sauvegarde (.json)</strong>
         ${backupActionsHtml({ compact: true })}
         ${role === 'owner' ? '<button class="btn btn-ghost btn-sm" data-copy>Copier l’adresse de dépôt</button>' : ''}

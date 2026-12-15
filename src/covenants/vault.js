@@ -13,10 +13,16 @@
 //
 // Les deux clés sont des clés « adresse de réception n° 0 » : celle du wallet qui crée le vault (owner) et celle
 // d'un autre wallet (recovery), désigné par son adresse de réception n° 0.
+//
+// Version 2 (vault.cid.sil, nouveaux vaults) : chaque dépôt fait par l'app crée un Covenant ID (KIP-20), que
+// l'unvault transmet au retrait en cours (même index d'entrée et de sortie). La version 1 (vault.sil) reste celle
+// des vaults existants : leur adresse dépend du source exact du contrat.
 
 import source from './vault.sil?raw';
+import sourceCid from './vault.cid.sil?raw';
+import { versionOf, LATEST_VERSION, CID_VERSION, covenantTx, estimateCovenantFee, continuationOf } from './kip20.js';
 import { loadKaspa } from '../node/kaspa.js';
-import { compileProgram, entrySigScript, placeholderSigScript, programAbi, checkImportedAbi, COMPILER } from './program.js';
+import { compileProgram, entrySigScript, placeholderSigScript, programAbi, checkImportedAbi, sourceVersion, COMPILER } from './program.js';
 import { continuationProgram, bytesToHex as hex } from './kcc1.js';
 import { CONTRACT_SPECS } from './specs.js';
 import { withKeys } from '../wallet/wallet.js';
@@ -24,7 +30,9 @@ import { SendError } from '../wallet/send.js';
 import { ownerPubkeyHex, OWNER } from './timelock.js';
 
 // Fins de ligne normalisées : le source est identique quel que soit le poste de build (Git convertit CRLF/LF).
-export const VAULT_SOURCE = source.replace(/\r\n/g, '\n');
+export const VAULT_SOURCES = Object.freeze({ 1: source.replace(/\r\n/g, '\n'), 2: sourceCid.replace(/\r\n/g, '\n') });
+export const VAULT_SOURCE = VAULT_SOURCES[LATEST_VERSION];
+export const sourceOf = (v) => VAULT_SOURCES[versionOf(v)];
 export const SPEC = CONTRACT_SPECS.vault;
 export const CONTRACT = SPEC.contract;
 export const DAA_PER_SECOND = 10;            // Kaspa : 10 blocs par seconde (mesuré sur testnet-10)
@@ -89,11 +97,11 @@ function checkParams(p) {
  * c'est-à-dire le même template (même hash) avec le seul champ d'état `unvaulting` changé.
  * @param {{ ownerPubkey: string, recoveryPubkey: string, delayDaa: number, maxFee: string|bigint }} p
  */
-export async function buildVault(p, networkId) {
+export async function buildVault(p, networkId, version = LATEST_VERSION) {
   checkParams(p);
   const out = {};
   for (const [name, unvaulting] of [['vaulted', false], ['unvaulting', true]]) {
-    out[name] = await compileProgram(SPEC, VAULT_SOURCE, constructorArgs(p, unvaulting), networkId);
+    out[name] = await compileProgram(SPEC, VAULT_SOURCES[version], constructorArgs(p, unvaulting), networkId);
   }
   const a = out.vaulted.program;
   const b = out.unvaulting.program;
@@ -124,6 +132,7 @@ export function vaultRecord(p, built, extra = {}) {
     recoveryPubkey: p.recoveryPubkey,
     delayDaa: p.delayDaa,
     maxFee: String(p.maxFee),
+    version: LATEST_VERSION,
     createdAt: Date.now(),
     ...extra,
   };
@@ -133,7 +142,7 @@ const paramsOf = (v) => ({ ownerPubkey: v.ownerPubkey, recoveryPubkey: v.recover
 
 /** Recompile et vérifie qu'on retrouve exactement les adresses enregistrées. */
 export async function verifiedBuild(v, networkId) {
-  const built = await buildVault(paramsOf(v), networkId);
+  const built = await buildVault(paramsOf(v), networkId, versionOf(v));
   if (built.vaultAddress !== v.address || built.unvaultingAddress !== v.unvaultingAddress) {
     throw new SendError('Le contrat recompilé ne correspond pas aux adresses enregistrées. Opération bloquée.');
   }
@@ -177,22 +186,15 @@ export async function vaultState(rpc, v) {
  * @param {Array<{ entry, sigScript, sequence }>} ins
  * @param {Array<{ value: bigint, address: string }>} outs
  */
-async function buildTx(ins, outs) {
-  const { Transaction, payToAddressScript } = await loadKaspa();
-  return new Transaction({
-    version: 0,
-    inputs: ins.map((x) => ({
-      previousOutpoint: x.entry.outpoint,
-      signatureScript: x.sigScript,
-      sequence: x.sequence ?? 0n,
-      sigOpCount: 1, // un seul OP_CHECKSIG exécuté par entrée
-      utxo: x.entry,
-    })),
-    outputs: outs.map((o) => ({ value: o.value, scriptPublicKey: payToAddressScript(o.address) })),
-    lockTime: 0n,
-    subnetworkId: '0000000000000000000000000000000000000000',
-    gas: 0n,
-    payload: '',
+/**
+ * Version 1 du contrat : transaction version 0 historique. Version 2 : transaction version 1, budget de calcul par
+ * entrée et continuations liées au Covenant ID de leur entrée (kip20.js) ; les liaisons sont retirées en version 1.
+ */
+async function buildTx(ins, outs, v2) {
+  return covenantTx({
+    v2,
+    inputs: ins.map((x) => ({ ...x, budget: SPEC.budget[x.entryName] })),
+    outputs: v2 ? outs : outs.map(({ covenant, ...o }) => o),
   });
 }
 
@@ -203,20 +205,10 @@ const placeholder = (artifact, entryName) => placeholderSigScript(SPEC, artifact
  * Description d'une dépense : pour chaque entrée, l'artefact (état) et l'entrée du contrat appelée.
  * `outputsFor(fee)` renvoie les sorties pour un montant de frais donné.
  */
-async function estimate(networkId, spends, outputsFor, feeRate) {
-  const { calculateTransactionMass } = await loadKaspa();
-  const ins = [];
-  for (const s of spends) ins.push({ ...s, sigScript: await placeholder(s.artifact, s.entryName) });
-  let fee = 0n;
-  for (let k = 0; k < 4; k++) {
-    const tx = await buildTx(ins, outputsFor(fee));
-    const mass = calculateTransactionMass(networkId, tx);
-    tx.free?.();
-    const next = BigInt(Math.ceil(Number(mass) * feeRate));
-    if (next <= fee) break;
-    fee = next;
-  }
-  return fee;
+async function estimate(networkId, ins, outputsFor, feeRate, v2) {
+  const withPh = [];
+  for (const x of ins) withPh.push({ ...x, sigScript: await placeholder(x.artifact, x.entryName), budget: SPEC.budget[x.entryName] });
+  return estimateCovenantFee({ networkId, inputs: withPh, v2, feeRate, build: (f) => buildTx(withPh, outputsFor(f), v2) });
 }
 
 /**
@@ -253,9 +245,9 @@ export async function planUnvault({ connection, vault, networkId, feeRate }) {
   const spends = entries.map((entry) => ({ entry, artifact: built.vaulted.artifact, entryName: 'unvault' }));
   const outputsFor = (fee) => {
     const f = perInput(fee, entries.length);
-    return entries.map((e) => ({ value: BigInt(e.amount) - f, address: built.unvaultingAddress }));
+    return entries.map((e, i) => ({ value: BigInt(e.amount) - f, address: built.unvaultingAddress, covenant: continuationOf(e, i) }));
   };
-  const fee = await estimate(networkId, spends, outputsFor, feeRate);
+  const fee = await estimate(networkId, spends, outputsFor, feeRate, versionOf(vault) === CID_VERSION);
   const feeEach = perInput(fee, entries.length);
   if (feeEach > BigInt(vault.maxFee)) throw new SendError('Frais réseau trop élevés pour le plafond du contrat. Réessayez plus tard.');
   if (entries.some((e) => BigInt(e.amount) <= feeEach)) throw new SendError('Une des sommes au coffre est trop petite pour couvrir les frais.');
@@ -272,7 +264,7 @@ export async function planComplete({ connection, vault, networkId, feeRate, dest
   if (!entries.length) throw new SendError('Le délai d’opposition n’est pas encore écoulé.', 'locked');
   const total = sumOf(entries);
   const spends = entries.map((entry) => ({ entry, artifact: built.unvaulting.artifact, entryName: 'complete', sequence: BigInt(vault.delayDaa) }));
-  const fee = await estimate(networkId, spends, (f) => [{ value: total - f, address: destination }], feeRate);
+  const fee = await estimate(networkId, spends, (f) => [{ value: total - f, address: destination }], feeRate, versionOf(vault) === CID_VERSION);
   if (fee >= total) throw new SendError('Montant insuffisant pour couvrir les frais.');
   return { op: 'complete', vault, networkId, entries, total, fee, received: total - fee, destination };
 }
@@ -286,7 +278,7 @@ export async function planRecover({ connection, vault, networkId, feeRate, desti
   const spends = [...spendsOf(sel.vaulted, built.vaulted.artifact), ...spendsOf(sel.unvaulting, built.unvaulting.artifact)];
   if (!spends.length) throw new SendError('Le vault est vide.', 'empty');
   const total = sumOf(sel.vaulted) + sumOf(sel.unvaulting);
-  const fee = await estimate(networkId, spends, (f) => [{ value: total - f, address: destination }], feeRate);
+  const fee = await estimate(networkId, spends, (f) => [{ value: total - f, address: destination }], feeRate, versionOf(vault) === CID_VERSION);
   if (fee >= total) throw new SendError('Montant insuffisant pour couvrir les frais.');
   return { op: 'recover', skipped: st.vaulted.entries.length + st.unvaulting.entries.length - spends.length, vault, networkId, entries: spends.map((s) => s.entry), total, fee, received: total - fee, destination };
 }
@@ -307,7 +299,7 @@ export async function executePlan({ connection, plan, signer }) {
     const sel = pick(st.vaulted.entries, MIN_UNVAULT_ENTRY);
     if (sumOf(sel) !== plan.total || sel.length !== plan.entries.length) throw new SendError('Les fonds au coffre ont changé depuis le récapitulatif.', 'changed');
     spends = sel.map((entry) => ({ entry, artifact: built.vaulted.artifact, entryName: 'unvault' }));
-    outs = sel.map((e) => ({ value: BigInt(e.amount) - plan.feeEach, address: built.unvaultingAddress }));
+    outs = sel.map((e, i) => ({ value: BigInt(e.amount) - plan.feeEach, address: built.unvaultingAddress, covenant: continuationOf(e, i) }));
   } else if (plan.op === 'complete') {
     const m = pick(st.unvaulting.matured);
     if (sumOf(m) !== plan.total || m.length !== plan.entries.length) throw new SendError('Les fonds en retrait ont changé depuis le récapitulatif.', 'changed');
@@ -327,9 +319,10 @@ export async function executePlan({ connection, plan, signer }) {
     throw new Error('Opération inconnue.');
   }
 
+  const v2 = versionOf(vault) === CID_VERSION;
   const ins = [];
   for (const s of spends) ins.push({ ...s, sigScript: await placeholder(s.artifact, s.entryName) });
-  const unsigned = await buildTx(ins, outs);
+  const unsigned = await buildTx(ins, outs, v2);
   let signed;
   try {
     for (let i = 0; i < ins.length; i++) {
@@ -337,7 +330,7 @@ export async function executePlan({ connection, plan, signer }) {
       if (sig.length !== 65) throw new Error(`Signature de taille inattendue (${sig.length} octets).`);
       ins[i].sigScript = await sigScriptFor(ins[i].artifact, ins[i].entryName, sig);
     }
-    signed = await buildTx(ins, outs);
+    signed = await buildTx(ins, outs, v2);
     const { transactionId } = await connection.rpc.submitTransaction({ transaction: signed, allowOrphan: false });
     return { txid: String(transactionId) };
   } catch (err) {
@@ -391,9 +384,10 @@ export async function backupJson(v, networkId) {
     delayDaa: v.delayDaa,
     delayApprox: `≈ ${Math.round(daaToMs(v.delayDaa) / 60_000)} min à ${DAA_PER_SECOND} DAA/s`,
     maxFeePerInput: String(v.maxFee),
-    source: VAULT_SOURCE,
+    contractVersion: versionOf(v),
+    source: sourceOf(v),
     compiler: COMPILER,
-    abi: programAbi(SPEC, [built.vaulted, built.unvaulting]),
+    abi: programAbi(SPEC, [built.vaulted, built.unvaulting], versionOf(v)),
   }, null, 2);
 }
 
@@ -403,19 +397,19 @@ export async function importBackup(text, networkId) {
   try { j = JSON.parse(text); } catch { throw new SendError('Fichier illisible (JSON attendu).'); }
   if (j?.kind !== 'kcovenants.vault.v1') throw new SendError('Ce fichier n’est pas une sauvegarde de vault kCovenants.');
   if (j.network !== networkId) throw new SendError(`Sauvegarde pour le réseau « ${j.network} », alors que l’app est sur « ${networkId} ».`);
-  if (String(j.source ?? '').replace(/\r\n/g, '\n') !== VAULT_SOURCE) throw new SendError('Le contrat de cette sauvegarde diffère de celui de cette version de l’app. Import refusé.');
+  const version = sourceVersion(VAULT_SOURCES, j);
   const p = {
     ownerPubkey: String(j.owner?.pubkey ?? '').toLowerCase(),
     recoveryPubkey: String(j.recovery?.pubkey ?? '').toLowerCase(),
     delayDaa: Number(j.delayDaa),
     maxFee: String(j.maxFeePerInput),
   };
-  const built = await buildVault(p, networkId);
+  const built = await buildVault(p, networkId, version);
   if (built.vaultAddress !== j.vaultAddress || built.unvaultingAddress !== j.unvaultingAddress) {
     throw new SendError('Les adresses de la sauvegarde ne correspondent pas au contrat recompilé. Import refusé.');
   }
-  try { checkImportedAbi(j.abi, programAbi(SPEC, [built.vaulted, built.unvaulting])); } catch (err) { throw new SendError(err.message); }
-  return vaultRecord(p, built, { imported: true });
+  try { checkImportedAbi(j.abi, programAbi(SPEC, [built.vaulted, built.unvaulting], version)); } catch (err) { throw new SendError(err.message); }
+  return vaultRecord(p, built, { imported: true, version });
 }
 
 // Exposé uniquement pour les tests de transitions interdites.

@@ -5,10 +5,16 @@
 //   → pay     (clé owner)    : uniquement vers 1 à 3 destinations fixées à la création, le rendu revient au contrat,
 //                              frais plafonnés à maxFee par transaction
 //   ↘ recover (clé recovery) : tout, vers n'importe quelle adresse, à tout moment
+//
+// Version 2 (whitelist.cid.sil, nouveaux contrats) : chaque dépôt fait par l'app crée un Covenant ID (KIP-20) ; le
+// rendu d'un paiement garde le Covenant ID de la première entrée, qui ne peut jamais partir vers une destination.
+// La version 1 reste celle des contrats existants.
 
 import source from './whitelist.sil?raw';
+import sourceCid from './whitelist.cid.sil?raw';
+import { versionOf, LATEST_VERSION, CID_VERSION, covenantTx, estimateCovenantFee, continuationOf } from './kip20.js';
 import { loadKaspa } from '../node/kaspa.js';
-import { compileProgram, entrySigScript, placeholderSigScript, programAbi, checkImportedAbi } from './program.js';
+import { compileProgram, entrySigScript, placeholderSigScript, programAbi, checkImportedAbi, sourceVersion } from './program.js';
 import { CONTRACT_SPECS } from './specs.js';
 import { withKeys } from '../wallet/wallet.js';
 import { SendError, validateRecipient } from '../wallet/send.js';
@@ -17,7 +23,9 @@ import { ownerPubkeyHex, OWNER } from './timelock.js';
 import { pubkeyFromAddress, rawSignature, COMPILER } from './vault.js';
 
 // Fins de ligne normalisées : le source est identique quel que soit le poste de build (Git convertit CRLF/LF).
-export const WHITELIST_SOURCE = source.replace(/\r\n/g, '\n');
+export const WHITELIST_SOURCES = Object.freeze({ 1: source.replace(/\r\n/g, '\n'), 2: sourceCid.replace(/\r\n/g, '\n') });
+export const WHITELIST_SOURCE = WHITELIST_SOURCES[LATEST_VERSION];
+export const sourceOf = (v) => WHITELIST_SOURCES[versionOf(v)];
 export const SPEC = CONTRACT_SPECS.whitelist;
 export const CONTRACT = SPEC.contract;
 export const MAX_DESTINATIONS = 3;
@@ -61,7 +69,7 @@ function checkParams(p, networkId) {
 const paramsOf = (v) => ({ ownerPubkey: v.ownerPubkey, recoveryPubkey: v.recoveryPubkey, allowed: v.allowed, maxFee: v.maxFee });
 
 /** Compile le contrat et calcule son adresse P2SH. Les emplacements inutilisés reprennent la première destination. */
-export async function buildWhitelist(p, networkId) {
+export async function buildWhitelist(p, networkId, version = LATEST_VERSION) {
   checkParams(p, networkId);
   const slot = (i) => hexToBytes((p.allowed[i] ?? p.allowed[0]).spk);
   const args = [
@@ -73,7 +81,7 @@ export async function buildWhitelist(p, networkId) {
     { kind: 'int', value: Number(p.maxFee) },
   ];
   // Programme vérifié KCC-1, autorités vérifiées KCC-2, enveloppe P2SH contrôlée (program.js).
-  return compileProgram(SPEC, WHITELIST_SOURCE, args, networkId);
+  return compileProgram(SPEC, WHITELIST_SOURCES[version], args, networkId);
 }
 
 const cleanLabel = (x) => String(x ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
@@ -104,13 +112,14 @@ export function whitelistRecord(p, built, extra = {}) {
     recoveryPubkey: p.recoveryPubkey,
     allowed: p.allowed.map((d) => ({ address: d.address, spk: d.spk, label: cleanLabel(d.label) })),
     maxFee: String(p.maxFee),
+    version: LATEST_VERSION,
     createdAt: Date.now(),
     ...extra,
   };
 }
 
 export async function verifiedBuild(v, networkId) {
-  const built = await buildWhitelist(paramsOf(v), networkId);
+  const built = await buildWhitelist(paramsOf(v), networkId, versionOf(v));
   if (built.address !== v.address) throw new SendError('Le contrat recompilé ne correspond pas à l’adresse enregistrée. Opération bloquée.');
   // Les adresses affichées doivent correspondre aux scriptPubKey compilés.
   for (const d of v.allowed) {
@@ -133,49 +142,35 @@ export async function whitelistState(rpc, v) {
 
 // --- Transactions --------------------------------------------------------------------
 
-async function buildTx(ins, outs) {
-  const { Transaction, payToAddressScript } = await loadKaspa();
-  return new Transaction({
-    version: 0,
-    inputs: ins.map((x) => ({
-      previousOutpoint: x.entry.outpoint,
-      signatureScript: x.sigScript,
-      sequence: 0n,
-      sigOpCount: 1,
-      utxo: x.entry,
-    })),
-    outputs: outs.map((o) => ({ value: o.value, scriptPublicKey: payToAddressScript(o.address) })),
-    lockTime: 0n,
-    subnetworkId: '0000000000000000000000000000000000000000',
-    gas: 0n,
-    payload: '',
+/**
+ * Version 1 du contrat : transaction version 0 historique. Version 2 : transaction version 1, budget de calcul par
+ * entrée et continuations liées au Covenant ID de leur entrée (kip20.js) ; les liaisons sont retirées en version 1.
+ */
+async function buildTx(ins, outs, v2) {
+  return covenantTx({
+    v2,
+    inputs: ins.map((x) => ({ ...x, budget: SPEC.budget[x.entryName] })),
+    outputs: v2 ? outs : outs.map(({ covenant, ...o }) => o),
   });
 }
 
 const sigScriptFor = (artifact, entryName, sigBytes) => entrySigScript(SPEC, artifact, entryName, sigBytes);
 const placeholder = (artifact, entryName) => placeholderSigScript(SPEC, artifact, entryName);
 
-async function estimate(networkId, ins, outputsFor, feeRate) {
-  const { calculateTransactionMass } = await loadKaspa();
+async function estimate(networkId, ins, outputsFor, feeRate, v2) {
   const withPh = [];
-  for (const x of ins) withPh.push({ ...x, sigScript: await placeholder(x.artifact, x.entryName) });
-  let fee = 0n;
-  for (let k = 0; k < 5; k++) {
-    const tx = await buildTx(withPh, outputsFor(fee));
-    const mass = calculateTransactionMass(networkId, tx);
-    tx.free?.();
-    const next = BigInt(Math.ceil(Number(mass) * feeRate));
-    if (next <= fee) break;
-    fee = next;
-  }
-  return fee;
+  for (const x of ins) withPh.push({ ...x, sigScript: await placeholder(x.artifact, x.entryName), budget: SPEC.budget[x.entryName] });
+  return estimateCovenantFee({ networkId, inputs: withPh, v2, feeRate, build: (f) => buildTx(withPh, outputsFor(f), v2) });
 }
 
-/** Sorties d'un paiement : destination autorisée, puis rendu vers le contrat s'il y en a. */
-function payOutputs(total, amount, fee, v, destination, foldChange) {
+/**
+ * Sorties d'un paiement : destination autorisée, puis rendu vers le contrat s'il y en a.
+ * Version 2 : le rendu garde le Covenant ID de la première entrée (`first`).
+ */
+function payOutputs(total, amount, fee, v, destination, foldChange, first) {
   const outs = [{ value: amount, address: destination }];
   const change = total - amount - fee;
-  if (change > 0n && !foldChange) outs.push({ value: change, address: v.address });
+  if (change > 0n && !foldChange) outs.push({ value: change, address: v.address, covenant: continuationOf(first, 0) });
   return outs;
 }
 
@@ -188,6 +183,7 @@ export async function planPay({ connection, wl, networkId, feeRate, amount, max 
   const dest = wl.allowed.find((d) => d.address === destination);
   if (!dest) throw new SendError('Cette destination n’est pas dans la liste blanche.', 'dest');
   const built = await verifiedBuild(wl, networkId);
+  const v2 = versionOf(wl) === CID_VERSION;
   const st = await whitelistState(connection.rpc, wl);
   if (!st.entries.length) throw new SendError('Aucun fonds sur cette liste blanche.', 'empty');
   const pool = st.entries.slice(0, PAY_MAX_INPUTS);
@@ -197,7 +193,7 @@ export async function planPay({ connection, wl, networkId, feeRate, amount, max 
   if (max) {
     const ins = pool.map((entry) => ({ entry, artifact: built.artifact, entryName: 'pay' }));
     const total = sumOf(pool);
-    const fee = await estimate(networkId, ins, (f) => [{ value: total - f, address: destination }], feeRate);
+    const fee = await estimate(networkId, ins, (f) => [{ value: total - f, address: destination }], feeRate, v2);
     if (fee > maxFee) throw new SendError(`Frais estimés (${formatKas(fee)} ${unit}) au-delà du plafond du contrat (${formatKas(maxFee)} ${unit}).`);
     if (total - fee < MIN_AMOUNT) throw new SendError('Montant trop petit une fois les frais déduits (0,2 KAS minimum).', 'amount');
     return { op: 'pay', wl, networkId, entries: pool, total, amount: total - fee, fee, change: 0n, destination, skipped: st.entries.length - pool.length };
@@ -211,13 +207,13 @@ export async function planPay({ connection, wl, networkId, feeRate, amount, max 
     const total = sumOf(sel);
     if (total < amt) continue;
     const ins = sel.map((entry) => ({ entry, artifact: built.artifact, entryName: 'pay' }));
-    let fee = await estimate(networkId, ins, (f) => payOutputs(total, amt, f, wl, destination, false), feeRate);
+    let fee = await estimate(networkId, ins, (f) => payOutputs(total, amt, f, wl, destination, false, sel[0]), feeRate, v2);
     if (total < amt + fee) continue;
     let change = total - amt - fee;
     let fold = false;
     if (change > 0n && change < MIN_AMOUNT) {
       // Rendu trop petit pour être une sortie : il part en frais si le plafond le permet, sinon on ajoute une entrée.
-      const feeNoChange = await estimate(networkId, ins, (f) => payOutputs(total, amt, f, wl, destination, true), feeRate);
+      const feeNoChange = await estimate(networkId, ins, (f) => payOutputs(total, amt, f, wl, destination, true, sel[0]), feeRate, v2);
       if (total - amt <= maxFee && total - amt >= feeNoChange) { fold = true; fee = total - amt; change = 0n; } else { smallChange = true; continue; }
     }
     if (fee > maxFee) throw new SendError(`Frais estimés (${formatKas(fee)} ${unit}) au-delà du plafond du contrat (${formatKas(maxFee)} ${unit}).`);
@@ -234,12 +230,13 @@ export async function planPay({ connection, wl, networkId, feeRate, amount, max 
 export async function planRecover({ connection, wl, networkId, feeRate, destination }) {
   if (!connection.isReady) throw new SendError('Aucun nœud connecté.');
   const built = await verifiedBuild(wl, networkId);
+  const v2 = versionOf(wl) === CID_VERSION;
   const st = await whitelistState(connection.rpc, wl);
   const entries = st.entries.slice(0, RECOVER_MAX_INPUTS);
   if (!entries.length) throw new SendError('Aucun fonds sur cette liste blanche.', 'empty');
   const total = sumOf(entries);
   const ins = entries.map((entry) => ({ entry, artifact: built.artifact, entryName: 'recover' }));
-  const fee = await estimate(networkId, ins, (f) => [{ value: total - f, address: destination }], feeRate);
+  const fee = await estimate(networkId, ins, (f) => [{ value: total - f, address: destination }], feeRate, v2);
   if (total - fee < MIN_AMOUNT) throw new SendError('Montant insuffisant pour couvrir les frais.');
   return { op: 'recover', wl, networkId, entries, total, amount: total - fee, fee, destination, skipped: st.entries.length - entries.length };
 }
@@ -249,6 +246,7 @@ export async function executePlan({ connection, plan, signer }) {
   if (!connection.isReady) throw new SendError('Le nœud n’est plus connecté. Rien n’a été envoyé.');
   const { wl, networkId } = plan;
   const built = await verifiedBuild(wl, networkId);
+  const v2 = versionOf(wl) === CID_VERSION;
   const st = await whitelistState(connection.rpc, wl);
   const live = new Map(st.entries.map((e) => [outpointKey(e), e]));
   const entries = plan.entries.map((e) => live.get(outpointKey(e)));
@@ -257,11 +255,11 @@ export async function executePlan({ connection, plan, signer }) {
   if (plan.op === 'pay' && !wl.allowed.some((d) => d.address === plan.destination)) throw new SendError('Destination non autorisée.');
   const ins = entries.map((entry) => ({ entry, artifact: built.artifact, entryName }));
   const outs = plan.op === 'pay'
-    ? payOutputs(plan.total, plan.amount, plan.fee, wl, plan.destination, plan.fold || plan.change === 0n)
+    ? payOutputs(plan.total, plan.amount, plan.fee, wl, plan.destination, plan.fold || plan.change === 0n, entries[0])
     : [{ value: plan.amount, address: plan.destination }];
 
   for (const x of ins) x.sigScript = await placeholder(x.artifact, x.entryName);
-  const unsigned = await buildTx(ins, outs);
+  const unsigned = await buildTx(ins, outs, v2);
   let signed;
   try {
     for (let i = 0; i < ins.length; i++) {
@@ -269,7 +267,7 @@ export async function executePlan({ connection, plan, signer }) {
       if (sig.length !== 65) throw new Error(`Signature de taille inattendue (${sig.length} octets).`);
       ins[i].sigScript = await sigScriptFor(ins[i].artifact, ins[i].entryName, sig);
     }
-    signed = await buildTx(ins, outs);
+    signed = await buildTx(ins, outs, v2);
     const { transactionId } = await connection.rpc.submitTransaction({ transaction: signed, allowOrphan: false });
     return { txid: String(transactionId) };
   } catch (err) {
@@ -304,9 +302,10 @@ export async function backupJson(v, networkId) {
     recovery: { path: "m/44'/111111'/0'/0/0 (wallet de récupération)", pubkey: v.recoveryPubkey },
     allowed: v.allowed.map((d) => ({ address: d.address, spk: d.spk, label: cleanLabel(d.label) })),
     maxFee: String(v.maxFee),
-    source: WHITELIST_SOURCE,
+    contractVersion: versionOf(v),
+    source: sourceOf(v),
     compiler: COMPILER,
-    abi: programAbi(SPEC, [built]),
+    abi: programAbi(SPEC, [built], versionOf(v)),
   }, null, 2);
 }
 
@@ -315,7 +314,7 @@ export async function importBackup(text, networkId) {
   try { j = JSON.parse(text); } catch { throw new SendError('Fichier illisible (JSON attendu).'); }
   if (j?.kind !== 'kcovenants.whitelist.v1') throw new SendError('Ce fichier n’est pas une sauvegarde de liste blanche kCovenants.');
   if (j.network !== networkId) throw new SendError(`Sauvegarde pour le réseau « ${j.network} », alors que l’app est sur « ${networkId} ».`);
-  if (String(j.source ?? '').replace(/\r\n/g, '\n') !== WHITELIST_SOURCE) throw new SendError('Le contrat de cette sauvegarde diffère de celui de cette version de l’app. Import refusé.');
+  const version = sourceVersion(WHITELIST_SOURCES, j);
   const allowed = [];
   for (const d of Array.isArray(j.allowed) ? j.allowed : []) {
     const spk = await spkHexOfAddress(d?.address, networkId);
@@ -328,10 +327,10 @@ export async function importBackup(text, networkId) {
     allowed,
     maxFee: String(j.maxFee),
   };
-  const built = await buildWhitelist(p, networkId);
+  const built = await buildWhitelist(p, networkId, version);
   if (built.address !== j.address) throw new SendError('L’adresse de la sauvegarde ne correspond pas au contrat recompilé. Import refusé.');
-  try { checkImportedAbi(j.abi, programAbi(SPEC, [built])); } catch (err) { throw new SendError(err.message); }
-  return whitelistRecord(p, built, { imported: true });
+  try { checkImportedAbi(j.abi, programAbi(SPEC, [built], version)); } catch (err) { throw new SendError(err.message); }
+  return whitelistRecord(p, built, { imported: true, version });
 }
 
 // Exposé uniquement pour les tests de transitions interdites.

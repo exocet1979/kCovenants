@@ -4,9 +4,10 @@ import { prepareSend, executeSend, getFeeTiers, parseKasAmount, SendError } from
 import { WrongPasswordError } from '../wallet/vault-crypto.js';
 import { formatKas, unitFor } from '../wallet/balance.js';
 import {
-  buildTimeLock, prepareUnlock, executeUnlock, backupJson, networkTime, TIMELOCK_SOURCE,
+  buildTimeLock, prepareUnlock, executeUnlock, backupJson, networkTime, TIMELOCK_SOURCE, sourceOf,
 } from '../covenants/timelock.js';
 import { saveLock, removeLock } from '../covenants/registry.js';
+import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.js';
 import { escapeHtml } from './status.js';
 
 const PRESETS = [
@@ -129,7 +130,7 @@ export function createTimeLockUI(root, { connection, getContext, onChanged }) {
         const tiers = await getFeeTiers(connection.rpc);
         const tier = tiers.find((t) => t.id === 'normal') ?? tiers[0];
         const plan = await prepareSend({
-          connection, book: c.book, to: built.address, amount: fm.amount.value, max: false, feeRate: tier.feeRate, networkId: c.networkId,
+          connection, book: c.book, to: built.address, amount: fm.amount.value, max: false, feeRate: tier.feeRate, networkId: c.networkId, genesis: true,
         });
         busy = false;
         renderCreateReview({ plan, built, unlockAt, now });
@@ -144,7 +145,7 @@ export function createTimeLockUI(root, { connection, getContext, onChanged }) {
   // --- Création : récapitulatif + confirmation --------------------------------
   function renderCreateReview({ plan, built, unlockAt, now }, message) {
     const u = unit();
-    const lock = { address: built.address, unlockAt, ownerPubkey: built.ownerPubkey, amount: String(plan.received), createdAt: Date.now() };
+    const lock = { address: built.address, unlockAt, ownerPubkey: built.ownerPubkey, amount: String(plan.received), version: built.version, createdAt: Date.now() };
     show('Confirmer le time-lock', `
       <section class="card review">
         <div class="review-amount">
@@ -163,7 +164,9 @@ export function createTimeLockUI(root, { connection, getContext, onChanged }) {
           <dt>Solde disponible après</dt><dd>${formatKas(plan.remaining)} ${u}</dd>
           <dt>Adresse du contrat</dt><dd class="mono small" title="${escapeHtml(built.address)}">${escapeHtml(shortAddr(built.address))}</dd>
           <dt>Réseau</dt><dd>${escapeHtml(plan.networkId)}</dd>
+          ${genesisRow(plan)}
         </dl>
+        ${GENESIS_HINT}
         <details class="source"><summary>Voir le contrat Silverscript</summary><pre class="mono small">${escapeHtml(TIMELOCK_SOURCE)}</pre></details>
       </section>
       <section class="card prose">
@@ -199,7 +202,7 @@ export function createTimeLockUI(root, { connection, getContext, onChanged }) {
       saveLock(c.address, c.networkId, { ...lock, status: 'pending' });
       try {
         const res = await executeSend({ connection, book: c.book, plan, password: pw });
-        saveLock(c.address, c.networkId, { ...lock, status: 'funded', fundTxId: res.finalTxId });
+        saveLock(c.address, c.networkId, { ...lock, status: 'funded', fundTxId: res.finalTxId, covenantId: res.covenantId ?? undefined });
         busy = false;
         onChanged?.({ sent: res, plan });
         renderCreateDone(lock, res);
@@ -229,6 +232,7 @@ export function createTimeLockUI(root, { connection, getContext, onChanged }) {
         <strong>${formatKas(BigInt(lock.amount))} ${unit()} verrouillés</strong>
         <p class="muted">Jusqu’au ${escapeHtml(longDate(lock.unlockAt))}. Le contrat apparaît dans la section Covenants.</p>
         <div class="field"><span class="muted">Transaction</span><div class="address mono small">${escapeHtml(res.finalTxId)}</div></div>
+        ${doneRow(res)}
         <button class="btn btn-primary btn-block" data-close>Terminé</button>
       </section>`, close);
     body.querySelector('[data-close]').addEventListener('click', close);
@@ -239,11 +243,13 @@ export function createTimeLockUI(root, { connection, getContext, onChanged }) {
     show('Time-lock', '<section class="card prose"><p class="muted">Lecture du contrat…</p></section>', close);
     const c = ctx();
     let funds = null;
+    let utxos = null;
     let now = null;
     let error = null;
     try {
       if (!connection.isReady) throw new Error('Aucun nœud connecté.');
       const { entries } = await connection.rpc.getUtxosByAddresses([lock.address]);
+      utxos = entries;
       funds = entries.reduce((s, e) => s + BigInt(e.amount), 0n);
       now = await networkTime(connection.rpc);
     } catch (ex) { error = ex?.message || String(ex); }
@@ -263,11 +269,12 @@ export function createTimeLockUI(root, { connection, getContext, onChanged }) {
           <dt>Heure du réseau</dt><dd>${now == null ? '—' : escapeHtml(longDate(now))}</dd>
           <dt>Propriétaire</dt><dd>Adresse de réception n° 0</dd>
           <dt>Adresse du contrat</dt><dd class="mono small" title="${escapeHtml(lock.address)}">${escapeHtml(shortAddr(lock.address))}</dd>
+          ${covenantIdRows(lock, utxos)}
           ${lock.fundTxId ? `<dt>Création</dt><dd class="mono small">${escapeHtml(lock.fundTxId.slice(0, 16))}…</dd>` : ''}
           ${lock.unlockTxId ? `<dt>Déblocage</dt><dd class="mono small">${escapeHtml(lock.unlockTxId.slice(0, 16))}…</dd>` : ''}
         </dl>
         ${error ? `<div class="inline-error">${escapeHtml(error)}</div>` : ''}
-        <details class="source"><summary>Voir le contrat Silverscript</summary><pre class="mono small">${escapeHtml(TIMELOCK_SOURCE)}</pre></details>
+        <details class="source"><summary>Voir le contrat Silverscript</summary><pre class="mono small">${escapeHtml(sourceOf(lock))}</pre></details>
         <div class="btn-row">
           <button class="btn btn-ghost btn-sm" data-dl>Sauvegarde (.json)</button>
           <button class="btn btn-ghost btn-sm" data-copy>Copier l’adresse</button>

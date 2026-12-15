@@ -8,10 +8,16 @@
 //   ↘ claim (clé heir)  : chaque UTXO d'au moins `inactivityDaa` d'âge, vers n'importe quelle adresse
 //
 // L'échéance est celle de l'UTXO la plus ancienne : le bénéficiaire peut la réclamer dès qu'elle atteint la période.
+//
+// Version 2 (deadman.cid.sil, nouveaux contrats) : chaque dépôt fait par l'app crée un Covenant ID (KIP-20) ; un signe
+// de vie ou le rendu d'un retrait garde le Covenant ID de la première entrée. La version 1 reste celle des contrats
+// existants.
 
 import source from './deadman.sil?raw';
+import sourceCid from './deadman.cid.sil?raw';
+import { versionOf, LATEST_VERSION, CID_VERSION, covenantTx, estimateCovenantFee, continuationOf } from './kip20.js';
 import { loadKaspa } from '../node/kaspa.js';
-import { compileProgram, entrySigScript, placeholderSigScript, programAbi, checkImportedAbi } from './program.js';
+import { compileProgram, entrySigScript, placeholderSigScript, programAbi, checkImportedAbi, sourceVersion } from './program.js';
 import { CONTRACT_SPECS } from './specs.js';
 import { withKeys } from '../wallet/wallet.js';
 import { SendError } from '../wallet/send.js';
@@ -20,7 +26,9 @@ import { ownerPubkeyHex, OWNER } from './timelock.js';
 import { pubkeyFromAddress, rawSignature, delayToDaa, MAX_DELAY_DAA, COMPILER, DAA_PER_SECOND, daaToMs } from './vault.js';
 
 // Fins de ligne normalisées : le source est identique quel que soit le poste de build (Git convertit CRLF/LF).
-export const DEADMAN_SOURCE = source.replace(/\r\n/g, '\n');
+export const DEADMAN_SOURCES = Object.freeze({ 1: source.replace(/\r\n/g, '\n'), 2: sourceCid.replace(/\r\n/g, '\n') });
+export const DEADMAN_SOURCE = DEADMAN_SOURCES[LATEST_VERSION];
+export const sourceOf = (v) => DEADMAN_SOURCES[versionOf(v)];
 export const SPEC = CONTRACT_SPECS.deadman;
 export const CONTRACT = SPEC.contract;
 export const MIN_AMOUNT = 20_000_000n;   // 0,2 KAS : sortie minimale (au-dessous, la masse de stockage KIP-9 explose)
@@ -51,7 +59,7 @@ function checkParams(p) {
  * Compile le contrat et calcule son adresse P2SH.
  * @param {{ ownerPubkey: string, heirPubkey: string, inactivityDaa: number }} p
  */
-export async function buildDeadman(p, networkId) {
+export async function buildDeadman(p, networkId, version = LATEST_VERSION) {
   checkParams(p);
   const args = [
     { kind: 'bytes', value: hexToBytes(p.ownerPubkey) },
@@ -59,7 +67,7 @@ export async function buildDeadman(p, networkId) {
     { kind: 'int', value: p.inactivityDaa },
   ];
   // Programme vérifié KCC-1, autorités vérifiées KCC-2, enveloppe P2SH contrôlée (program.js).
-  return compileProgram(SPEC, DEADMAN_SOURCE, args, networkId);
+  return compileProgram(SPEC, DEADMAN_SOURCES[version], args, networkId);
 }
 
 export async function newDeadmanParams(wallet, { heirAddress, periodMs }, networkId) {
@@ -81,6 +89,7 @@ export function deadmanRecord(p, built, extra = {}) {
     ownerPubkey: p.ownerPubkey,
     heirPubkey: p.heirPubkey,
     inactivityDaa: p.inactivityDaa,
+    version: LATEST_VERSION,
     createdAt: Date.now(),
     ...extra,
   };
@@ -89,7 +98,7 @@ export function deadmanRecord(p, built, extra = {}) {
 const paramsOf = (v) => ({ ownerPubkey: v.ownerPubkey, heirPubkey: v.heirPubkey, inactivityDaa: v.inactivityDaa });
 
 export async function verifiedBuild(v, networkId) {
-  const built = await buildDeadman(paramsOf(v), networkId);
+  const built = await buildDeadman(paramsOf(v), networkId, versionOf(v));
   if (built.address !== v.address) throw new SendError('Le contrat recompilé ne correspond pas à l’adresse enregistrée. Opération bloquée.');
   return built;
 }
@@ -119,52 +128,39 @@ export async function deadmanState(rpc, v) {
 
 // --- Transactions --------------------------------------------------------------------
 
-async function buildTx(ins, outs) {
-  const { Transaction, payToAddressScript } = await loadKaspa();
-  return new Transaction({
-    version: 0,
-    inputs: ins.map((x) => ({
-      previousOutpoint: x.entry.outpoint,
-      signatureScript: x.sigScript,
-      sequence: x.sequence ?? 0n,
-      sigOpCount: 1,
-      utxo: x.entry,
-    })),
-    outputs: outs.map((o) => ({ value: o.value, scriptPublicKey: payToAddressScript(o.address) })),
-    lockTime: 0n,
-    subnetworkId: '0000000000000000000000000000000000000000',
-    gas: 0n,
-    payload: '',
+/**
+ * Version 1 du contrat : transaction version 0 historique. Version 2 : transaction version 1, budget de calcul par
+ * entrée et continuations liées au Covenant ID de leur entrée (kip20.js) ; les liaisons sont retirées en version 1.
+ */
+async function buildTx(ins, outs, v2) {
+  return covenantTx({
+    v2,
+    inputs: ins.map((x) => ({ ...x, budget: SPEC.budget[x.entryName] })),
+    outputs: v2 ? outs : outs.map(({ covenant, ...o }) => o),
   });
 }
 
 const sigScriptFor = (artifact, entryName, sigBytes) => entrySigScript(SPEC, artifact, entryName, sigBytes);
 const placeholder = (artifact, entryName) => placeholderSigScript(SPEC, artifact, entryName);
 
-async function estimate(networkId, ins, outputsFor, feeRate) {
-  const { calculateTransactionMass } = await loadKaspa();
+async function estimate(networkId, ins, outputsFor, feeRate, v2) {
   const withPh = [];
-  for (const x of ins) withPh.push({ ...x, sigScript: await placeholder(x.artifact, x.entryName) });
-  let fee = 0n;
-  for (let k = 0; k < 5; k++) {
-    const tx = await buildTx(withPh, outputsFor(fee));
-    const mass = calculateTransactionMass(networkId, tx);
-    tx.free?.();
-    const next = BigInt(Math.ceil(Number(mass) * feeRate));
-    if (next <= fee) break;
-    fee = next;
-  }
-  return fee;
+  for (const x of ins) withPh.push({ ...x, sigScript: await placeholder(x.artifact, x.entryName), budget: SPEC.budget[x.entryName] });
+  return estimateCovenantFee({ networkId, inputs: withPh, v2, feeRate, build: (f) => buildTx(withPh, outputsFor(f), v2) });
 }
 
 const inputsFor = (entries, built, op, v) => entries.map((entry) => (op === 'claim'
   ? { entry, artifact: built.artifact, entryName: 'claim', sequence: BigInt(v.inactivityDaa) }
   : { entry, artifact: built.artifact, entryName: 'spend' }));
 
-/** Sorties d'un plan : un seul destinataire, plus le rendu au contrat pour un retrait partiel. */
-function outputsOf(plan) {
-  const outs = [{ value: plan.amount, address: plan.destination }];
-  if (plan.change > 0n) outs.push({ value: plan.change, address: plan.dm.address });
+/**
+ * Sorties d'un plan : un seul destinataire, plus le rendu au contrat pour un retrait partiel.
+ * Version 2 : ce qui revient au contrat (signe de vie, rendu) garde le Covenant ID de la première entrée.
+ */
+function outputsOf(plan, entries) {
+  const keep = continuationOf(entries[0], 0);
+  const outs = [{ value: plan.amount, address: plan.destination, covenant: plan.destination === plan.dm.address ? keep : undefined }];
+  if (plan.change > 0n) outs.push({ value: plan.change, address: plan.dm.address, covenant: keep });
   return outs;
 }
 
@@ -172,11 +168,12 @@ function outputsOf(plan) {
 export async function planCheckin({ connection, dm, networkId, feeRate }) {
   if (!connection.isReady) throw new SendError('Aucun nœud connecté.');
   const built = await verifiedBuild(dm, networkId);
+  const v2 = versionOf(dm) === CID_VERSION;
   const st = await deadmanState(connection.rpc, dm);
   const entries = st.entries.slice(0, MAX_INPUTS);
   if (!entries.length) throw new SendError('Aucun fonds sur ce dead man switch.', 'empty');
   const total = sumOf(entries);
-  const fee = await estimate(networkId, inputsFor(entries, built, 'spend'), (f) => [{ value: total - f, address: dm.address }], feeRate);
+  const fee = await estimate(networkId, inputsFor(entries, built, 'spend'), (f) => [{ value: total - f, address: dm.address, covenant: continuationOf(entries[0], 0) }], feeRate, v2);
   if (total - fee < MIN_AMOUNT) throw new SendError('Montant insuffisant pour couvrir les frais.');
   return { op: 'checkin', dm, networkId, entries, total, amount: total - fee, fee, change: 0n, destination: dm.address, skipped: st.entries.length - entries.length };
 }
@@ -189,6 +186,7 @@ export async function planWithdraw({ connection, dm, networkId, feeRate, amount,
   if (!connection.isReady) throw new SendError('Aucun nœud connecté.');
   if (destination === dm.address) throw new SendError('Pour renvoyer les fonds au contrat, utilisez « Je suis toujours là ».', 'dest');
   const built = await verifiedBuild(dm, networkId);
+  const v2 = versionOf(dm) === CID_VERSION;
   const st = await deadmanState(connection.rpc, dm);
   if (!st.entries.length) throw new SendError('Aucun fonds sur ce dead man switch.', 'empty');
   const pool = [...st.entries].sort(byValue).slice(0, MAX_INPUTS);
@@ -196,7 +194,7 @@ export async function planWithdraw({ connection, dm, networkId, feeRate, amount,
 
   if (max) {
     const total = sumOf(pool);
-    const fee = await estimate(networkId, inputsFor(pool, built, 'spend'), (f) => [{ value: total - f, address: destination }], feeRate);
+    const fee = await estimate(networkId, inputsFor(pool, built, 'spend'), (f) => [{ value: total - f, address: destination }], feeRate, v2);
     if (total - fee < MIN_AMOUNT) throw new SendError('Montant trop petit une fois les frais déduits (0,2 KAS minimum).', 'amount');
     return { op: 'withdraw', dm, networkId, entries: pool, total, amount: total - fee, fee, change: 0n, destination, skipped: st.entries.length - pool.length };
   }
@@ -208,7 +206,7 @@ export async function planWithdraw({ connection, dm, networkId, feeRate, amount,
     const total = sumOf(sel);
     if (total < amt) continue;
     const ins = inputsFor(sel, built, 'spend');
-    const fee = await estimate(networkId, ins, (f) => [{ value: amt, address: destination }, { value: total - amt - f, address: dm.address }], feeRate);
+    const fee = await estimate(networkId, ins, (f) => [{ value: amt, address: destination }, { value: total - amt - f, address: dm.address, covenant: continuationOf(sel[0], 0) }], feeRate, v2);
     if (total < amt + fee) continue;
     let change = total - amt - fee;
     let fee2 = fee;
@@ -227,12 +225,13 @@ export async function planWithdraw({ connection, dm, networkId, feeRate, amount,
 export async function planClaim({ connection, dm, networkId, feeRate, destination }) {
   if (!connection.isReady) throw new SendError('Aucun nœud connecté.');
   const built = await verifiedBuild(dm, networkId);
+  const v2 = versionOf(dm) === CID_VERSION;
   const st = await deadmanState(connection.rpc, dm);
   if (!st.entries.length) throw new SendError('Aucun fonds sur ce dead man switch.', 'empty');
   if (!st.claimable.length) throw new SendError('Rien n’est encore réclamable : le propriétaire a donné signe de vie récemment.', 'locked');
   const entries = st.claimable.slice(0, MAX_INPUTS);
   const total = sumOf(entries);
-  const fee = await estimate(networkId, inputsFor(entries, built, 'claim', dm), (f) => [{ value: total - f, address: destination }], feeRate);
+  const fee = await estimate(networkId, inputsFor(entries, built, 'claim', dm), (f) => [{ value: total - f, address: destination }], feeRate, v2);
   if (total - fee < MIN_AMOUNT) throw new SendError('Montant insuffisant pour couvrir les frais.');
   return {
     op: 'claim', dm, networkId, entries, total, amount: total - fee, fee, change: 0n, destination,
@@ -245,16 +244,17 @@ export async function executePlan({ connection, plan, signer }) {
   if (!connection.isReady) throw new SendError('Le nœud n’est plus connecté. Rien n’a été envoyé.');
   const { dm, networkId } = plan;
   const built = await verifiedBuild(dm, networkId);
+  const v2 = versionOf(dm) === CID_VERSION;
   const st = await deadmanState(connection.rpc, dm);
   const live = new Map((plan.op === 'claim' ? st.claimable : st.entries).map((e) => [outpointKey(e), e]));
   const entries = plan.entries.map((e) => live.get(outpointKey(e)));
   if (entries.some((e) => !e) || sumOf(entries) !== plan.total) throw new SendError('Les fonds du dead man switch ont changé depuis le récapitulatif.', 'changed');
   if (plan.amount + plan.fee + plan.change !== plan.total) throw new Error('Plan incohérent.');
   const ins = inputsFor(entries, built, plan.op === 'claim' ? 'claim' : 'spend', dm);
-  const outs = outputsOf(plan);
+  const outs = outputsOf(plan, entries);
 
   for (const x of ins) x.sigScript = await placeholder(x.artifact, x.entryName);
-  const unsigned = await buildTx(ins, outs);
+  const unsigned = await buildTx(ins, outs, v2);
   let signed;
   try {
     for (let i = 0; i < ins.length; i++) {
@@ -262,7 +262,7 @@ export async function executePlan({ connection, plan, signer }) {
       if (sig.length !== 65) throw new Error(`Signature de taille inattendue (${sig.length} octets).`);
       ins[i].sigScript = await sigScriptFor(ins[i].artifact, ins[i].entryName, sig);
     }
-    signed = await buildTx(ins, outs);
+    signed = await buildTx(ins, outs, v2);
     const { transactionId } = await connection.rpc.submitTransaction({ transaction: signed, allowOrphan: false });
     return { txid: String(transactionId) };
   } catch (err) {
@@ -299,9 +299,10 @@ export async function backupJson(v, networkId) {
     heir: { path: "m/44'/111111'/0'/0/0 (wallet du bénéficiaire)", pubkey: v.heirPubkey },
     inactivityDaa: v.inactivityDaa,
     inactivityApprox: `≈ ${Math.round(daaToMs(v.inactivityDaa) / 86_400_000 * 10) / 10} jours à ${DAA_PER_SECOND} DAA/s`,
-    source: DEADMAN_SOURCE,
+    contractVersion: versionOf(v),
+    source: sourceOf(v),
     compiler: COMPILER,
-    abi: programAbi(SPEC, [built]),
+    abi: programAbi(SPEC, [built], versionOf(v)),
   }, null, 2);
 }
 
@@ -310,16 +311,16 @@ export async function importBackup(text, networkId) {
   try { j = JSON.parse(text); } catch { throw new SendError('Fichier illisible (JSON attendu).'); }
   if (j?.kind !== 'kcovenants.deadman.v1') throw new SendError('Ce fichier n’est pas une sauvegarde de dead man switch kCovenants.');
   if (j.network !== networkId) throw new SendError(`Sauvegarde pour le réseau « ${j.network} », alors que l’app est sur « ${networkId} ».`);
-  if (String(j.source ?? '').replace(/\r\n/g, '\n') !== DEADMAN_SOURCE) throw new SendError('Le contrat de cette sauvegarde diffère de celui de cette version de l’app. Import refusé.');
+  const version = sourceVersion(DEADMAN_SOURCES, j);
   const p = {
     ownerPubkey: String(j.owner?.pubkey ?? '').toLowerCase(),
     heirPubkey: String(j.heir?.pubkey ?? '').toLowerCase(),
     inactivityDaa: Number(j.inactivityDaa),
   };
-  const built = await buildDeadman(p, networkId);
+  const built = await buildDeadman(p, networkId, version);
   if (built.address !== j.address) throw new SendError('L’adresse de la sauvegarde ne correspond pas au contrat recompilé. Import refusé.');
-  try { checkImportedAbi(j.abi, programAbi(SPEC, [built])); } catch (err) { throw new SendError(err.message); }
-  return deadmanRecord(p, built, { imported: true });
+  try { checkImportedAbi(j.abi, programAbi(SPEC, [built], version)); } catch (err) { throw new SendError(err.message); }
+  return deadmanRecord(p, built, { imported: true, version });
 }
 
 // Exposé uniquement pour les tests de transitions interdites.

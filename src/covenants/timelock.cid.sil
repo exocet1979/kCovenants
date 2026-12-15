@@ -1,0 +1,20 @@
+pragma silverscript ^0.1.0;
+
+// kCovenants — Coffre à déverrouillage différé (time-lock absolu), version 2 avec Covenant ID (KIP-20).
+//
+// Règle de dépense unique, inchangée :
+//   les fonds ne peuvent être dépensés QUE si
+//     1. la date de la transaction (tx.time, en millisecondes Unix) est au moins `unlockAt`, ET
+//     2. la transaction est signée par la clé `owner` (Schnorr, 32 octets).
+//
+// Covenant ID (KIP-20) : chaque dépôt fait par l'app ouvre une lignée (sortie « genesis » liée au contrat).
+// Le déblocage termine la lignée : aucune sortie de la transaction ne peut être une continuation autorisée
+// par cette entrée (OpAuthOutputCount == 0), donc personne ne peut faire porter ce Covenant ID à un autre
+// script. Une UTXO sans Covenant ID (dépôt depuis un autre wallet) se débloque exactement de la même façon.
+contract TimeLock(pubkey owner, temporal unlockAt) {
+    entry unlock(sig ownerSig) {
+        require(tx.time >= unlockAt);
+        require(checkSig(ownerSig, owner));
+        require(OpAuthOutputCount(this.activeInputIndex) == 0);
+    }
+}

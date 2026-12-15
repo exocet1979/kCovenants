@@ -12,6 +12,7 @@
 import { loadKaspa } from '../node/kaspa.js';
 import { withKeys } from './wallet.js';
 import { SOMPI_PER_KAS } from './balance.js';
+import { buildGenesis } from '../covenants/kip20.js';
 
 export class SendError extends Error {
   constructor(message, code) { super(message); this.name = 'SendError'; this.code = code; }
@@ -117,6 +118,7 @@ async function generatorSettings({ entries, total }, plan) {
  * L'appelant doit libérer `transactions` (free) après usage.
  */
 async function buildAndAnalyze(utxos, plan) {
+  if (plan.genesis) return buildGenesisPlan(utxos, plan);
   const { createTransactions, payToAddressScript } = await loadKaspa();
   let result;
   try {
@@ -150,6 +152,41 @@ async function buildAndAnalyze(utxos, plan) {
   }
 }
 
+/**
+ * Dépôt « genesis » (KIP-20) : une seule transaction version 1, construite ici (le Generator du SDK ne sait pas
+ * lier une sortie à un nouveau Covenant ID). Même interface que les PendingTransaction utilisées ci-dessus.
+ */
+async function buildGenesisPlan(utxos, plan) {
+  const { signTransaction, payToAddressScript } = await loadKaspa();
+  const g = await buildGenesis({
+    entries: utxos.entries, to: plan.to, amount: plan.amount, max: plan.max,
+    change: plan.change.address, feeRate: plan.feeRate, networkId: plan.networkId,
+  });
+  if (!g) {
+    throw new SendError('Dépôt impossible en une seule transaction : le rendu de monnaie serait trop petit pour le réseau '
+      + '(masse de stockage, KIP-9), ou les fonds sont répartis en trop de petites sommes. Déposez un peu moins, utilisez « Max », '
+      + 'ou regroupez d’abord vos fonds en envoyant le « Max » vers votre propre adresse.', 'amount');
+  }
+  const { tx } = g;
+  // Contrôle des sorties, comme pour un envoi normal : le covenant, puis au plus un rendu vers notre adresse.
+  const outs = tx.serializeToObject().outputs;
+  const destSpk = spkHex(payToAddressScript(plan.to));
+  const changeSpk = spkHex(payToAddressScript(plan.change.address));
+  if (spkHex(outs[0].scriptPublicKey) !== destSpk || BigInt(outs[0].value) !== g.received
+    || outs.slice(1).some((o) => spkHex(o.scriptPublicKey) !== changeSpk || o.covenant)) {
+    tx.free?.();
+    throw new SendError('Transaction inattendue : une sortie ne va ni au contrat ni à votre adresse. Envoi bloqué.');
+  }
+  const pending = {
+    covenantId: g.covenantId,
+    serializeToObject: () => tx.serializeToObject(),
+    sign: (keys) => { signTransaction(tx, keys, true); },
+    submit: async (rpc) => String((await rpc.submitTransaction({ transaction: tx, allowOrphan: false })).transactionId),
+    free: () => tx.free?.(),
+  };
+  return { transactions: [pending], received: g.received, fees: g.fee, hasChange: g.hasChange };
+}
+
 /** Script public au format « version (u16, hex) + script », quelle que soit sa représentation. */
 function spkHex(spk) {
   if (typeof spk === 'string') return spk.toLowerCase();
@@ -161,7 +198,7 @@ function spkHex(spk) {
  * Prépare et estime un envoi. Aucun secret n'est utilisé.
  * @returns {Promise<object>} le « plan » à présenter à l'utilisateur pour confirmation.
  */
-export async function prepareSend({ connection, book, to, amount, max, feeRate, networkId }) {
+export async function prepareSend({ connection, book, to, amount, max, feeRate, networkId, genesis = false }) {
   if (!connection.isReady) throw new SendError('Aucun nœud connecté.');
   const recipient = await validateRecipient(to, networkId);
   const amountSompi = max ? null : parseKasAmount(amount);
@@ -173,9 +210,11 @@ export async function prepareSend({ connection, book, to, amount, max, feeRate, 
   if (utxos.entries.length === 0) throw new SendError('Aucun fonds disponible dans le wallet.', 'amount');
   if (!max && amountSompi > utxos.total) throw new SendError('Montant supérieur au solde disponible.', 'amount');
 
-  const plan = { sources, change, to: recipient, amount: amountSompi, max: !!max, feeRate, networkId };
+  // genesis : dépôt sur un covenant version 2, qui crée son Covenant ID (KIP-20) — voir covenants/kip20.js.
+  const plan = { sources, change, to: recipient, amount: amountSompi, max: !!max, feeRate, networkId, genesis: !!genesis };
   const { transactions, received, fees } = await buildAndAnalyze(utxos, plan);
   const txCount = transactions.length;
+  const covenantId = transactions[0]?.covenantId ?? null;
   transactions.forEach((t) => t.free?.());
 
   if (received <= 0n) throw new SendError('Solde insuffisant pour couvrir les frais.', 'amount');
@@ -194,6 +233,7 @@ export async function prepareSend({ connection, book, to, amount, max, feeRate, 
     txCount,
     inputAddressCount: new Set(utxos.entries.map((e) => addrOf(e))).size,
     toSelf: !!book.lookup(recipient),
+    covenantId,
   };
 }
 
@@ -246,7 +286,7 @@ export async function executeSend({ connection, book, plan, password }) {
           throw e;
         }
       }
-      return { txids, finalTxId: txids[txids.length - 1], usedChange: hasChange || transactions.length > 1 };
+      return { txids, finalTxId: txids[txids.length - 1], usedChange: hasChange || transactions.length > 1, covenantId: transactions[0]?.covenantId ?? null };
     });
   } finally {
     transactions.forEach((t) => t.free?.());

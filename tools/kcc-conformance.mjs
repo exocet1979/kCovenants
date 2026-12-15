@@ -143,8 +143,13 @@ const samples = {
 };
 
 const report = [];
+const tagsByVersion = {};
 for (const spec of Object.values(CONTRACT_SPECS)) {
-  const source = fs.readFileSync(path.join(root, 'src/covenants', spec.file), 'utf8').replace(/\r\n/g, '\n');
+  // Chaque version (1 : d'origine, 2 : Covenant ID KIP-20) a la même ABI : mêmes entrées, tags et layout d'état.
+  eq(Object.keys(spec.lineage).sort().join(','), Object.keys(spec.entries).sort().join(','), `${spec.contract} : lignée déclarée pour chaque entrée`);
+  eq(Object.keys(spec.budget).sort().join(','), Object.keys(spec.entries).sort().join(','), `${spec.contract} : budget déclaré pour chaque entrée`);
+  for (const [version, file] of Object.entries(spec.files)) {
+  const source = fs.readFileSync(path.join(root, 'src/covenants', file), 'utf8').replace(/\r\n/g, '\n');
   const programs = [];
   for (const args of samples[spec.contract]) {
     const artifact = silver.compileContract(source, JSON.stringify(args));
@@ -178,7 +183,11 @@ for (const spec of Object.values(CONTRACT_SPECS)) {
     eq(hx(next), unvaulting.programHex, 'vault : continuation KCC-1 de « unvault »');
   }
   const p = programs[0];
-  report.push(`  ${spec.contract.padEnd(14)} état ${String(p.state.span.start).padStart(2)}+${p.state.span.len}  template ${p.template.hash.slice(0, 16)}…  ${p.entries.map((e) => `${e.signature}=${e.tag}`).join('  ')}`);
+  const abiKey = p.entries.map((e) => `${e.signature}=${e.tag}`).sort().join(' ') + ` | ${p.state.span.start}+${p.state.span.len}`;
+  if (tagsByVersion[spec.contract] === undefined) tagsByVersion[spec.contract] = abiKey;
+  eq(abiKey, tagsByVersion[spec.contract], `${spec.contract} v${version} : même ABI que la version 1`);
+  report.push(`  ${(`${spec.contract} v${version}`).padEnd(17)} état ${String(p.state.span.start).padStart(2)}+${p.state.span.len}  template ${p.template.hash.slice(0, 16)}…  ${p.entries.map((e) => `${e.signature}=${e.tag}`).join('  ')}`);
+  }
 }
 // BLAKE3 multi-chunk (arbre) : un programme de plus de 3 ko (destinations de 400 octets, sans usage réel) dont le
 // hash de template, calculé par le compilateur Rust (crate blake3), doit être retrouvé par notre implémentation JS.

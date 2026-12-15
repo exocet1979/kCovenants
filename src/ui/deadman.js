@@ -4,13 +4,14 @@ import { prepareSend, executeSend, getFeeTiers, parseKasAmount, validateRecipien
 import { WrongPasswordError } from '../wallet/vault-crypto.js';
 import { formatKas, unitFor } from '../wallet/balance.js';
 import {
-  DEADMAN_SOURCE, buildDeadman, newDeadmanParams, deadmanRecord, deadmanState, roleOf, planCheckin, planWithdraw, planClaim,
+  DEADMAN_SOURCE, sourceOf, buildDeadman, newDeadmanParams, deadmanRecord, deadmanState, roleOf, planCheckin, planWithdraw, planClaim,
   executeWithWallet, backupJson, importBackup,
 } from '../covenants/deadman.js';
 import { daaToMs } from '../covenants/vault.js';
 import { saveDeadman, removeDeadman } from '../covenants/registry.js';
 import { relative } from './timelock.js';
 import { shortAddr } from './vault.js';
+import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.js';
 import { escapeHtml } from './status.js';
 import { backupActionsHtml, bindBackupActions } from './backup-file.js';
 
@@ -158,7 +159,7 @@ export function createDeadmanUI(root, { connection, getContext, onChanged }) {
         const built = await buildDeadman(params, c.networkId);
         btn.textContent = 'Estimation…';
         const plan = await prepareSend({
-          connection, book: c.book, to: built.address, amount: fm.amount.value, max: false, feeRate: await feeRate(), networkId: c.networkId,
+          connection, book: c.book, to: built.address, amount: fm.amount.value, max: false, feeRate: await feeRate(), networkId: c.networkId, genesis: true,
         });
         busy = false;
         renderCreateReview({ plan, params, built });
@@ -198,7 +199,9 @@ export function createDeadmanUI(root, { connection, getContext, onChanged }) {
           <dt>Solde disponible après</dt><dd>${formatKas(plan.remaining)} ${u}</dd>
           <dt>Adresse du contrat</dt><dd class="mono small" title="${escapeHtml(built.address)}">${escapeHtml(shortAddr(built.address))}</dd>
           <dt>Réseau</dt><dd>${escapeHtml(plan.networkId)}</dd>
+          ${genesisRow(plan)}
         </dl>
+        ${GENESIS_HINT}
         <details class="source"><summary>Voir le contrat Silverscript</summary><pre class="mono small">${escapeHtml(DEADMAN_SOURCE)}</pre></details>
       </section>
       <section class="card prose">
@@ -233,7 +236,7 @@ export function createDeadmanUI(root, { connection, getContext, onChanged }) {
       saveDeadman(c.address, c.networkId, { ...dm, status: 'pending' });
       try {
         const res = await executeSend({ connection, book: c.book, plan, password: pw });
-        saveDeadman(c.address, c.networkId, { ...dm, status: 'funded', fundTxId: res.finalTxId });
+        saveDeadman(c.address, c.networkId, { ...dm, status: 'funded', fundTxId: res.finalTxId, covenantId: res.covenantId ?? undefined });
         busy = false;
         onChanged?.({ sent: res, plan });
         show('Dead man switch créé', `
@@ -243,6 +246,7 @@ export function createDeadmanUI(root, { connection, getContext, onChanged }) {
             <p class="muted">Dernière étape : transmettez la sauvegarde au <strong>bénéficiaire</strong>.</p>
             ${backupActionsHtml()}
             <div class="field"><span class="muted">Transaction</span><div class="address mono small">${escapeHtml(res.finalTxId)}</div></div>
+        ${doneRow(res)}
             <button class="btn btn-primary btn-block" data-close>Terminé</button>
           </section>`, close);
         bindBackup(body, dm, c.networkId);
@@ -370,11 +374,12 @@ export function createDeadmanUI(root, { connection, getContext, onChanged }) {
           ${st && st.claimableTotal > 0n && role !== 'heir' ? `<dt>Réclamable</dt><dd>${formatKas(st.claimableTotal)} ${u}</dd>` : ''}
           ${st && st.entries.length > 1 ? `<dt>Dépôts séparés</dt><dd>${st.entries.length} (chacun a sa propre échéance)</dd>` : ''}
           <dt>Adresse du contrat</dt><dd class="mono small" title="${escapeHtml(dm.address)}">${escapeHtml(shortAddr(dm.address))}</dd>
+          ${covenantIdRows(dm, st?.entries ?? null)}
           ${dm.heirAddress ? `<dt>Bénéficiaire</dt><dd class="mono small" title="${escapeHtml(dm.heirAddress)}">${escapeHtml(shortAddr(dm.heirAddress))}</dd>` : ''}
           ${dm.lastTxId ? `<dt>Dernière opération</dt><dd class="mono small">${escapeHtml(dm.lastTxId.slice(0, 16))}…</dd>` : ''}
         </dl>
         ${error ? `<div class="inline-error">${escapeHtml(error)}</div>` : ''}
-        <details class="source"><summary>Voir le contrat Silverscript</summary><pre class="mono small">${escapeHtml(DEADMAN_SOURCE)}</pre></details>
+        <details class="source"><summary>Voir le contrat Silverscript</summary><pre class="mono small">${escapeHtml(sourceOf(dm))}</pre></details>
         <strong class="small">Sauvegarde (.json)</strong>
         ${backupActionsHtml({ compact: true })}
       </section>

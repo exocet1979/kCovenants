@@ -13,6 +13,8 @@ import { loadKaspa } from '../node/kaspa.js';
 import { loadSilver } from './silver.js';
 import { verifyProgram, verifySigScript, bytesToHex } from './kcc1.js';
 import { schemeOf, checkAuthorityValue } from './kcc2.js';
+import { SendError } from '../wallet/send.js';
+import { CID_VERSION } from './kip20.js';
 
 export const COMPILER = 'kaspanet/silverscript@7eb04634bfbae5350c1808efc7e34c4efa7f93af';
 export const SIG_LEN = 65; // KCC-1 `sig` : 64 octets Schnorr + 1 octet de sighash
@@ -88,12 +90,25 @@ export const placeholderSigScript = (spec, artifact, entryName) => entrySigScrip
  * @param {object} spec        déclaration statique (specs.js)
  * @param {Array<{ address: string, program: object, immutables: object[] }>} builds  une compilation par état
  */
-export function programAbi(spec, builds) {
+export function programAbi(spec, builds, version = 1) {
   const [first] = builds;
   const p = first.program;
   const value = (name) => first.immutables.find((d) => d.name === name)?.value;
+  const kip20 = version === CID_VERSION ? {
+    kip20: {
+      contract_version: version,
+      transaction_version: 1,
+      genesis: 'chaque dépôt fait par l’app : sortie 0 liée à l’entrée 0, covenant_id = KIP-20 covenant_id(outpoint de l’entrée 0, [sortie 0])',
+      entrypoints: Object.entries(spec.lineage).map(([name, lineage]) => ({ name, lineage, compute_budget: spec.budget[name] })),
+      lineage_rules: {
+        continue: 'la sortie de même index est la seule sortie autorisée par l’entrée et porte son covenant_id (aucune si l’entrée n’en a pas)',
+        change: 'toute sortie autorisée par l’entrée revient à ce même contrat',
+        terminal: 'aucune sortie autorisée par l’entrée (fin de la lignée)',
+      },
+    },
+  } : {};
   return {
-    conventions: ['KCC-1', 'KCC-2'],
+    conventions: version === CID_VERSION ? ['KCC-1', 'KCC-2', 'KIP-20'] : ['KCC-1', 'KCC-2'],
     compiler: COMPILER,
     contract: spec.contract,
     kcc1: {
@@ -119,7 +134,23 @@ export function programAbi(spec, builds) {
         approval: 'signature Schnorr (SIGHASH_ALL) de cette clé, vérifiée par checkSig dans l’entrée',
       })),
     },
+    ...kip20,
   };
+}
+
+/**
+ * Version du contrat d'une sauvegarde, déduite de son source : il doit être EXACTEMENT celui d'une des versions
+ * connues de l'app (1 : sans Covenant ID, 2 : avec). Un champ `contractVersion` éventuel doit concorder.
+ */
+export function sourceVersion(sources, backup) {
+  const src = String(backup?.source ?? '').replace(/\r\n/g, '\n');
+  const found = Object.entries(sources).find(([, s]) => s === src);
+  if (!found) throw new SendError('Le contrat de cette sauvegarde diffère de ceux de cette version de l’app. Import refusé.');
+  const version = Number(found[0]);
+  if (backup.contractVersion !== undefined && Number(backup.contractVersion) !== version) {
+    throw new SendError('Version de contrat incohérente dans cette sauvegarde. Import refusé.');
+  }
+  return version;
 }
 
 /**

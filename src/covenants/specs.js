@@ -9,6 +9,12 @@
 // - immutables   : racines nommées immuables (KCC-1 §3.4.7) = paramètres du constructeur, avec leur type KCC-1
 //                  et, si utile, une annotation sémantique (§3.4.8) qui ne change ni l'encodage ni les tags ;
 // - authorities  : rôles d'autorité KCC-2 (§2.4) : valeur (racine nommée), schéma FIXE, règle d'approbation.
+// - files        : source de chaque version du contrat. Version 1 : contrats d'origine (sans Covenant ID), gardés
+//                  à l'identique pour les covenants existants. Version 2 : mêmes règles + lignée Covenant ID (KIP-20).
+// - lineage      : (version 2) ce que chaque entrée fait de la lignée Covenant ID : 'continue' (la sortie de même
+//                  index est la continuation liée), 'terminal' (aucune sortie liée), 'change' (seuls des rendus vers
+//                  le contrat peuvent être liés).
+// - budget       : (version 2) computeBudget de l'entrée (transaction v1), mesuré sur testnet-10 avec marge.
 
 import { P2PK_SCHNORR } from './kcc2.js';
 
@@ -18,6 +24,9 @@ const recovery = (entries) => ({ role: 'recovery', value: 'recovery', scheme: P2
 export const CONTRACT_SPECS = Object.freeze({
   timelock: {
     file: 'timelock.sil',
+    files: { 1: 'timelock.sil', 2: 'timelock.cid.sil' },
+    lineage: { unlock: 'terminal' },
+    budget: { unlock: 10 },
     contract: 'TimeLock',
     entries: { unlock: 'owner' },
     state: [],
@@ -29,6 +38,9 @@ export const CONTRACT_SPECS = Object.freeze({
   },
   vault: {
     file: 'vault.sil',
+    files: { 1: 'vault.sil', 2: 'vault.cid.sil' },
+    lineage: { unvault: 'continue', complete: 'terminal', recover: 'terminal' },
+    budget: { unvault: 10, complete: 10, recover: 10 },
     contract: 'RecoveryVault',
     entries: { unvault: 'owner', complete: 'owner', recover: 'recovery' },
     state: [{ name: 'unvaulting', type: 'bool' }],
@@ -42,6 +54,9 @@ export const CONTRACT_SPECS = Object.freeze({
   },
   limit: {
     file: 'limit.sil',
+    files: { 1: 'limit.sil', 2: 'limit.cid.sil' },
+    lineage: { withdraw: 'continue', recover: 'terminal' },
+    budget: { withdraw: 10, recover: 10 },
     contract: 'SpendingLimit',
     entries: { withdraw: 'owner', recover: 'recovery' },
     state: [],
@@ -55,6 +70,9 @@ export const CONTRACT_SPECS = Object.freeze({
   },
   whitelist: {
     file: 'whitelist.sil',
+    files: { 1: 'whitelist.sil', 2: 'whitelist.cid.sil' },
+    lineage: { pay: 'change', recover: 'terminal' },
+    budget: { pay: 11, recover: 10 },
     contract: 'Whitelist',
     entries: { pay: 'owner', recover: 'recovery' },
     state: [],
@@ -70,6 +88,9 @@ export const CONTRACT_SPECS = Object.freeze({
   },
   deadman: {
     file: 'deadman.sil',
+    files: { 1: 'deadman.sil', 2: 'deadman.cid.sil' },
+    lineage: { spend: 'change', claim: 'terminal' },
+    budget: { spend: 10, claim: 10 },
     contract: 'DeadManSwitch',
     entries: { spend: 'owner', claim: 'heir' },
     state: [],

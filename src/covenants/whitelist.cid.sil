@@ -1,0 +1,54 @@
+pragma silverscript ^0.1.0;
+
+// kCovenants — Liste blanche, version 2 avec Covenant ID (KIP-20).
+//
+// Deux clés : owner (adresse de réception n° 0 du wallet) et recovery (un AUTRE wallet).
+// Jusqu'à trois destinations autorisées (scriptPubKey complet : 2 octets de version + script).
+//
+// Règles de dépense (inchangées par rapport à la version 1) :
+//   1. pay (clé owner)
+//        - au plus 8 entrées et 4 sorties ;
+//        - CHAQUE sortie va soit vers une destination autorisée, soit revient à CE contrat (rendu) ;
+//        - total des sorties >= total des entrées − maxFee.
+//   2. recover (clé recovery) : à tout moment, sans restriction de destination.
+//
+// Lignée Covenant ID (KIP-20), vérifiée par le contrat lui-même :
+//   - pay : toute sortie autorisée par cette entrée (donc porteuse de son Covenant ID) est un rendu vers CE
+//     contrat ; le Covenant ID ne peut jamais partir vers une destination, même autorisée ;
+//   - recover termine la lignée : aucune sortie autorisée par cette entrée.
+//
+// Toute autre entrée est refusée (OP_RETURN généré par le compilateur pour un tag inconnu).
+contract Whitelist(pubkey owner, pubkey recovery, byte[] allowedA, byte[] allowedB, byte[] allowedC, int maxFee) {
+    int constant MAX_INPUTS = 8;
+    int constant MAX_OUTPUTS = 4;
+
+    entry pay(sig ownerSig) {
+        require(checkSig(ownerSig, owner));
+        int nIn = tx.inputs.length;
+        int nOut = tx.outputs.length;
+        require(nIn <= MAX_INPUTS);
+        require(nOut <= MAX_OUTPUTS);
+        byte[] self = this.activeScriptPubKey;
+        int totalOut = 0;
+        for (k, 0, nOut, MAX_OUTPUTS) {
+            byte[] spk = tx.outputs[k].scriptPubKey;
+            require(spk == self || spk == allowedA || spk == allowedB || spk == allowedC);
+            totalOut = totalOut + tx.outputs[k].value;
+        }
+        int totalIn = 0;
+        for (j, 0, nIn, MAX_INPUTS) {
+            totalIn = totalIn + tx.inputs[j].value;
+        }
+        require(totalOut >= totalIn - maxFee);
+        int i = this.activeInputIndex;
+        int nAuth = OpAuthOutputCount(i);
+        for (a, 0, nAuth, MAX_OUTPUTS) {
+            require(tx.outputs[OpAuthOutputIdx(i, a)].scriptPubKey == self);
+        }
+    }
+
+    entry recover(sig recoverySig) {
+        require(checkSig(recoverySig, recovery));
+        require(OpAuthOutputCount(this.activeInputIndex) == 0);
+    }
+}

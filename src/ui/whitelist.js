@@ -5,11 +5,12 @@ import { prepareSend, executeSend, getFeeTiers, parseKasAmount, validateRecipien
 import { WrongPasswordError } from '../wallet/vault-crypto.js';
 import { formatKas, unitFor } from '../wallet/balance.js';
 import {
-  WHITELIST_SOURCE, MIN_AMOUNT, MAX_DESTINATIONS, PAY_MAX_INPUTS, buildWhitelist, newWhitelistParams, whitelistRecord,
+  WHITELIST_SOURCE, sourceOf, MIN_AMOUNT, MAX_DESTINATIONS, PAY_MAX_INPUTS, buildWhitelist, newWhitelistParams, whitelistRecord,
   whitelistState, roleOf, planPay, planRecover, executeWithWallet, backupJson, importBackup,
 } from '../covenants/whitelist.js';
 import { saveWhitelist, removeWhitelist } from '../covenants/registry.js';
 import { shortAddr } from './vault.js';
+import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.js';
 import { escapeHtml } from './status.js';
 import { backupActionsHtml, bindBackupActions } from './backup-file.js';
 
@@ -136,7 +137,7 @@ export function createWhitelistUI(root, { connection, getContext, onChanged }) {
         const built = await buildWhitelist(params, c.networkId);
         btn.textContent = 'Estimation…';
         const plan = await prepareSend({
-          connection, book: c.book, to: built.address, amount: fm.amount.value, max: false, feeRate: await feeRate(), networkId: c.networkId,
+          connection, book: c.book, to: built.address, amount: fm.amount.value, max: false, feeRate: await feeRate(), networkId: c.networkId, genesis: true,
         });
         busy = false;
         renderCreateReview({ plan, params, built });
@@ -175,7 +176,9 @@ export function createWhitelistUI(root, { connection, getContext, onChanged }) {
           <dt>Solde disponible après</dt><dd>${formatKas(plan.remaining)} ${u}</dd>
           <dt>Adresse du contrat</dt><dd class="mono small" title="${escapeHtml(built.address)}">${escapeHtml(shortAddr(built.address))}</dd>
           <dt>Réseau</dt><dd>${escapeHtml(plan.networkId)}</dd>
+          ${genesisRow(plan)}
         </dl>
+        ${GENESIS_HINT}
         <details class="source"><summary>Voir le contrat Silverscript</summary><pre class="mono small">${escapeHtml(WHITELIST_SOURCE)}</pre></details>
       </section>
       <section class="card prose">
@@ -210,7 +213,7 @@ export function createWhitelistUI(root, { connection, getContext, onChanged }) {
       saveWhitelist(c.address, c.networkId, { ...wl, status: 'pending' });
       try {
         const res = await executeSend({ connection, book: c.book, plan, password: pw });
-        saveWhitelist(c.address, c.networkId, { ...wl, status: 'funded', fundTxId: res.finalTxId });
+        saveWhitelist(c.address, c.networkId, { ...wl, status: 'funded', fundTxId: res.finalTxId, covenantId: res.covenantId ?? undefined });
         busy = false;
         onChanged?.({ sent: res, plan });
         show('Liste blanche créée', `
@@ -220,6 +223,7 @@ export function createWhitelistUI(root, { connection, getContext, onChanged }) {
             <p class="muted">Dernière étape : importez la sauvegarde dans le <strong>wallet de récupération</strong>.</p>
             ${backupActionsHtml()}
             <div class="field"><span class="muted">Transaction</span><div class="address mono small">${escapeHtml(res.finalTxId)}</div></div>
+        ${doneRow(res)}
             <button class="btn btn-primary btn-block" data-close>Terminé</button>
           </section>`, close);
         bindBackup(body, wl, c.networkId);
@@ -332,11 +336,12 @@ export function createWhitelistUI(root, { connection, getContext, onChanged }) {
           <dt>Frais max. par paiement</dt><dd>${formatKas(BigInt(wl.maxFee))} ${u}</dd>
           ${st && st.entries.length > 1 ? `<dt>Dépôts séparés</dt><dd>${st.entries.length}</dd>` : ''}
           <dt>Adresse du contrat</dt><dd class="mono small" title="${escapeHtml(wl.address)}">${escapeHtml(shortAddr(wl.address))}</dd>
+          ${covenantIdRows(wl, st?.entries ?? null)}
           ${wl.recoveryAddress ? `<dt>Récupération</dt><dd class="mono small" title="${escapeHtml(wl.recoveryAddress)}">${escapeHtml(shortAddr(wl.recoveryAddress))}</dd>` : ''}
           ${wl.lastTxId ? `<dt>Dernière opération</dt><dd class="mono small">${escapeHtml(wl.lastTxId.slice(0, 16))}…</dd>` : ''}
         </dl>
         ${error ? `<div class="inline-error">${escapeHtml(error)}</div>` : ''}
-        <details class="source"><summary>Voir le contrat Silverscript</summary><pre class="mono small">${escapeHtml(WHITELIST_SOURCE)}</pre></details>
+        <details class="source"><summary>Voir le contrat Silverscript</summary><pre class="mono small">${escapeHtml(sourceOf(wl))}</pre></details>
         <strong class="small">Sauvegarde (.json)</strong>
         ${backupActionsHtml({ compact: true })}
       </section>

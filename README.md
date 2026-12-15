@@ -302,7 +302,7 @@ Référence : [kaspanet/kccs](https://github.com/kaspanet/kccs) (KCC-1 et KCC-2 
 | §3.7 État : vault `bool unvaulting` en `PushExplicit` (`01 00` / `01 01`), plage 1+2 ; autres contrats sans état (0+0) | conforme |
 | §3.7.3 Hash de template | conforme (égal à celui du compilateur) |
 | §3.7.5 Continuation : « retrait en cours » = `prefix ‖ EncodeState(true) ‖ suffix` de « au coffre » | conforme |
-| §3.8 Rôles leader / delegator, §3.9 éléments virtuels | sans objet : aucun contrat n'utilise les Covenant ID KIP-20 ni d'état externe |
+| §3.8 Rôles leader / delegator, §3.9 éléments virtuels | sans objet : contrats à un seul acteur, sans état externe (les Covenant ID KIP-20 sont décrits ci-dessous) |
 
 **KCC-2 (schémas d'autorité)** : chaque rôle (owner, recovery, heir) utilise le schéma **fixe `0x00` p2pk-schnorr/v1**. La valeur est une clé publique x-only de 32 octets, et l'approbation est `checkSig` avec une signature SIGHASH_ALL, soit le contrôle minimal de KCC-2 §2.2. Les octets réservés `0x05`–`0x7f` et les schémas personnalisés sont refusés.
 
@@ -321,6 +321,72 @@ Testé sur testnet-10 après refactorisation (15 décembre 2026), avec le vault 
 - `unvault` signé par owner (`d4a5f6c8…`) ;
 - `recover` signé par une clé étrangère : refusé par le réseau ;
 - `recover` signé par la clé de récupération : accepté (`8708de5a…`).
+
+## Covenant ID (KIP-20)
+
+Chaque covenant créé par l'app porte un **Covenant ID** (KIP-20). C'est un identifiant de 32 octets que le consensus attache aux UTXO du contrat et transmet d'une dépense à la suivante. Il permet de reconnaître une **lignée** : les fonds déposés par l'app et leurs suites (retrait en cours du vault, reste d'une limite, rendu d'une liste blanche, signe de vie d'un dead man switch). Une copie qui utiliserait le même script n'a pas cet identifiant. Personne ne peut fabriquer l'ID d'une lignée existante : le nœud refuse une sortie qui en revendique un sans l'autorisation de l'entrée qui le porte.
+
+**Versions de contrat.** Les règles KIP-20 font partie du script. Les ajouter change donc l'adresse du contrat :
+- **version 1** : contrats d'origine (`*.sil`), sans Covenant ID. Les covenants déjà créés restent en version 1 et fonctionnent comme avant ;
+- **version 2** : `*.cid.sil` (même ABI, mêmes tags et même état que la version 1, plus les règles de lignée). Tout nouveau covenant est créé en version 2.
+
+La version est enregistrée dans la fiche et dans la sauvegarde (`contractVersion`). À l'import, elle est déduite du code source, qui doit correspondre exactement à l'une des deux versions. Une sauvegarde dont la version annoncée ne correspond pas est refusée.
+
+**Création (genèse).** Le dépôt initial d'un covenant version 2 est une transaction version 1 dont la sortie 0 est liée à un nouvel ID, calculé par le consensus à partir de l'outpoint de la première entrée et des sorties autorisées. L'ID est affiché au récapitulatif avant signature, puis à la fin et dans le détail du covenant. Chaque dépôt fait par l'app crée sa propre lignée.
+
+**Règles de dépense ajoutées** (vérifiées par le script ; `OpAuthOutputCount` / `OpAuthOutputIdx` / `OpInputCovenantId` / `OpOutputCovenantId`, builtins officiels de Silverscript) :
+
+| Contrat | Entrée | Règle |
+|---|---|---|
+| Time-lock | `unlock` | aucune sortie ne garde l'ID (fin de lignée) |
+| Vault | `unvault` | la sortie de même rang garde l'ID de l'entrée, et c'est la seule sortie liée. Un UTXO sans ID reste sans ID |
+| Vault | `complete`, `recover` | fin de lignée |
+| Limite | `withdraw` | le reste (sortie 0) garde l'ID, et rien d'autre ne le porte |
+| Limite | `recover` | fin de lignée |
+| Liste blanche | `pay` | seules les sorties renvoyées au contrat (le rendu) peuvent garder l'ID. Un destinataire autorisé ne le reçoit jamais |
+| Liste blanche | `recover` | fin de lignée |
+| Dead man switch | `spend` (signe de vie, retrait) | au plus une sortie garde l'ID : celle renvoyée au contrat |
+| Dead man switch | `claim` | fin de lignée |
+
+**Dépôts sans ID.** Un envoi au contrat depuis un autre wallet (transaction classique) crée un UTXO **sans** Covenant ID. Il reste protégé par toutes les règles du contrat et peut être dépensé normalement. Le détail du covenant compte ces dépôts à part.
+
+**Transactions version 1 et frais.** Les dépenses d'un covenant version 2 sont des transactions version 1 : chaque entrée déclare un `compute_budget` à la place du nombre de sig ops. Une signature coûte 100 000 unités de script ; le budget est de 10 par entrée, 11 pour `pay` de la liste blanche. Les frais suivent la masse retenue par le nœud : le maximum de la masse de calcul (taille, scripts de sortie, 100 g par unité de budget) et de la masse transitoire normalisée. On n'utilise pas `calculateTransactionMass` du SDK, qui pour une transaction version 1 renvoie la masse de stockage (KIP-9) et surestimait les frais d'environ 30 fois. La genèse compare plusieurs sélections d'entrées et garde la moins chère. Elle refuse un rendu dont la masse de stockage dépasserait la limite d'un bloc.
+
+**Contrôle** : `node tools/kcc-conformance.mjs` vérifie les deux versions de chaque contrat : mêmes tags, même plage d'état, règles de lignée et budget déclarés pour chaque entrée. La sauvegarde d'un covenant version 2 ajoute une section `kip20` à son `abi` (version de contrat et de transaction, règles de lignée, budgets).
+
+Testé sur testnet-10 (15 décembre 2026) :
+- Vault :
+  - genèse ;
+  - `unvault` (même ID sur le retrait en cours) ;
+  - `complete` ;
+  - dépôt externe sans ID suivi de `unvault` (sans ID) ;
+  - `recover`.
+- Limite :
+  - genèse ;
+  - `withdraw` (le reste garde l'ID) ;
+  - `recover`.
+- Dead man switch :
+  - genèse ;
+  - signe de vie (même ID) ;
+  - retrait partiel (le rendu garde l'ID) ;
+  - `claim` par l'héritier.
+- Liste blanche :
+  - genèse ;
+  - `pay` (le rendu garde l'ID) ;
+  - `pay` à deux entrées (lignée + dépôt externe) ;
+  - `recover`.
+- Time-lock : genèse puis `unlock`.
+- Vault version 1 (non-régression) : dépôt, `unvault`, `recover`.
+
+Les transitions interdites ont toutes été refusées par le réseau :
+- dépense sans lier le reste ;
+- ID transmis à la destination ou à une autre adresse ;
+- deux sorties liées ;
+- sortie liée dans `recover`, `claim` ou `unlock` ;
+- ID inventé (refusé par le consensus) ;
+- mauvaise clé ;
+- destination hors liste blanche ;
+- budget insuffisant.
 
 ## En ligne
 

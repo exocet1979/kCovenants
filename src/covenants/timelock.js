@@ -9,15 +9,22 @@
 // `unlock(sig)` || PushMinimal(redeem script), produit par le codec officiel puis vérifié (program.js). La transaction porte lockTime = unlockAt et sequence = 0 sur ses
 // entrées, comme l'exige OP_CHECKLOCKTIMEVERIFY ; le nœud ne l'accepte que lorsque le temps médian
 // passé du réseau dépasse unlockAt.
+//
+// Version 2 (timelock.cid.sil, nouveaux time-locks) : chaque dépôt fait par l'app crée un Covenant ID (KIP-20), et
+// le déblocage termine la lignée (aucune sortie liée). La version 1 reste celle des time-locks existants.
 
 import source from './timelock.sil?raw';
+import sourceCid from './timelock.cid.sil?raw';
+import { versionOf, LATEST_VERSION, CID_VERSION, covenantTx, estimateCovenantFee } from './kip20.js';
 import { loadKaspa } from '../node/kaspa.js';
 import { compileProgram, entrySigScript, placeholderSigScript as placeholderFor, programAbi, COMPILER } from './program.js';
 import { CONTRACT_SPECS } from './specs.js';
 import { withKeys } from '../wallet/wallet.js';
 import { SendError } from '../wallet/send.js';
 
-export const TIMELOCK_SOURCE = source;
+export const TIMELOCK_SOURCES = Object.freeze({ 1: source, 2: sourceCid });
+export const TIMELOCK_SOURCE = TIMELOCK_SOURCES[LATEST_VERSION];
+export const sourceOf = (lock) => TIMELOCK_SOURCES[versionOf(lock)];
 export const CONTRACT = 'TimeLock';
 export const ENTRY = 'unlock';
 export const LOCK_TIME_THRESHOLD = 500_000_000_000; // ms, défini par le consensus Kaspa
@@ -50,15 +57,15 @@ const bytesToHex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).
  * Compile le contrat pour (owner, unlockAt) et calcule son adresse P2SH.
  * @returns {Promise<{ artifact: string, redeemHex: string, address: string, ownerPubkey: string }>}
  */
-export async function buildTimeLock(wallet, networkId, unlockAt) {
-  return buildFor(await ownerPubkeyHex(wallet), networkId, unlockAt);
+export async function buildTimeLock(wallet, networkId, unlockAt, version = LATEST_VERSION) {
+  return buildFor(await ownerPubkeyHex(wallet), networkId, unlockAt, version);
 }
 
-async function buildFor(ownerPubkey, networkId, unlockAt) {
+async function buildFor(ownerPubkey, networkId, unlockAt, version = LATEST_VERSION) {
   if (!Number.isSafeInteger(unlockAt) || unlockAt < LOCK_TIME_THRESHOLD) throw new SendError('Date de déblocage invalide.', 'date');
   const args = [{ kind: 'bytes', value: hexToBytes(ownerPubkey) }, { kind: 'int', value: unlockAt }];
-  const built = await compileProgram(SPEC, TIMELOCK_SOURCE, args, networkId);
-  return { ...built, ownerPubkey };
+  const built = await compileProgram(SPEC, TIMELOCK_SOURCES[version], args, networkId);
+  return { ...built, ownerPubkey, version };
 }
 
 /** Fonds actuellement verrouillés à l'adresse d'un time-lock. */
@@ -73,42 +80,30 @@ export async function networkTime(rpc) {
   return Number(info.pastMedianTime);
 }
 
-/** Construit la transaction de déblocage (non signée) avec un script de signature donné pour chaque entrée. */
-async function buildUnlockTx({ entries, total, unlockAt, destination, fee, sigScripts }) {
-  const { Transaction, payToAddressScript } = await loadKaspa();
-  return new Transaction({
-    version: 0,
-    inputs: entries.map((e, i) => ({
-      previousOutpoint: e.outpoint,
-      signatureScript: sigScripts[i],
-      sequence: 0n,        // entrée non finale : obligatoire pour que le lockTime s'applique
-      sigOpCount: 1,       // un seul OP_CHECKSIG dans le contrat
-      utxo: e,
-    })),
-    outputs: [{ value: total - fee, scriptPublicKey: payToAddressScript(destination) }],
+/**
+ * Construit la transaction de déblocage (non signée) avec un script de signature donné pour chaque entrée.
+ * Entrées non finales (sequence = 0) : obligatoire pour que le lockTime s'applique. Version 2 du contrat :
+ * transaction version 1 avec budget de calcul (kip20.js), aucune sortie liée (fin de la lignée).
+ */
+async function buildUnlockTx({ entries, total, unlockAt, destination, fee, sigScripts, v2 = false }) {
+  return covenantTx({
+    v2,
+    inputs: entries.map((e, i) => ({ entry: e, sigScript: sigScripts[i], sequence: 0n, budget: SPEC.budget[ENTRY] })),
+    outputs: [{ value: total - fee, address: destination }],
     lockTime: BigInt(unlockAt),
-    subnetworkId: '0000000000000000000000000000000000000000',
-    gas: 0n,
-    payload: '',
   });
 }
 
 const placeholderSigScript = (artifact) => placeholderFor(SPEC, artifact, ENTRY);
 
-async function estimateFee({ networkId, entries, total, unlockAt, destination, artifact, feeRate }) {
-  const { calculateTransactionMass } = await loadKaspa();
+async function estimateFee({ networkId, entries, total, unlockAt, destination, artifact, feeRate, v2 }) {
   const ph = await placeholderSigScript(artifact);
   const sigScripts = entries.map(() => ph);
-  let fee = 0n;
-  for (let i = 0; i < 3; i++) {
-    const tx = await buildUnlockTx({ entries, total, unlockAt, destination, fee, sigScripts });
-    const mass = calculateTransactionMass(networkId, tx);
-    tx.free?.();
-    const next = BigInt(Math.ceil(Number(mass) * feeRate));
-    if (next <= fee) break;
-    fee = next;
-  }
-  return fee;
+  return estimateCovenantFee({
+    networkId, v2, feeRate,
+    inputs: entries.map(() => ({ budget: SPEC.budget[ENTRY] })),
+    build: (fee) => buildUnlockTx({ entries, total, unlockAt, destination, fee, sigScripts, v2 }),
+  });
 }
 
 /**
@@ -119,7 +114,7 @@ async function estimateFee({ networkId, entries, total, unlockAt, destination, a
 export async function prepareUnlock({ connection, wallet, lock, destination, feeRate, networkId, ignoreTime = false }) {
   if (!connection.isReady) throw new SendError('Aucun nœud connecté.');
   const rpc = connection.rpc;
-  const built = await buildTimeLock(wallet, networkId, lock.unlockAt);
+  const built = await buildTimeLock(wallet, networkId, lock.unlockAt, versionOf(lock));
   if (built.address !== lock.address) throw new SendError('Le contrat recompilé ne correspond pas à l’adresse enregistrée. Opération bloquée.');
   const now = await networkTime(rpc);
   if (!ignoreTime && now <= lock.unlockAt) {
@@ -127,7 +122,7 @@ export async function prepareUnlock({ connection, wallet, lock, destination, fee
   }
   const { entries, total } = await lockFunds(rpc, lock.address);
   if (!entries.length) throw new SendError('Aucun fonds sur ce time-lock.', 'empty');
-  const fee = await estimateFee({ networkId, entries, total, unlockAt: lock.unlockAt, destination, artifact: built.artifact, feeRate });
+  const fee = await estimateFee({ networkId, entries, total, unlockAt: lock.unlockAt, destination, artifact: built.artifact, feeRate, v2: versionOf(lock) === CID_VERSION });
   if (fee >= total) throw new SendError('Montant verrouillé insuffisant pour couvrir les frais.');
   return { lock, destination, total, fee, received: total - fee, utxoCount: entries.length, networkTime: now, networkId, ignoreTime };
 }
@@ -136,14 +131,14 @@ export async function prepareUnlock({ connection, wallet, lock, destination, fee
 export async function executeUnlock({ connection, wallet, book, plan, password }) {
   if (!connection.isReady) throw new SendError('Le nœud n’est plus connecté. Rien n’a été envoyé.');
   const rpc = connection.rpc;
-  const built = await buildTimeLock(wallet, plan.networkId, plan.lock.unlockAt);
+  const built = await buildTimeLock(wallet, plan.networkId, plan.lock.unlockAt, versionOf(plan.lock));
   if (built.address !== plan.lock.address) throw new SendError('Le contrat recompilé ne correspond pas à l’adresse enregistrée. Opération bloquée.');
   const { entries, total } = await lockFunds(rpc, plan.lock.address);
   if (total !== plan.total) throw new SendError('Le montant verrouillé a changé depuis le récapitulatif.', 'changed');
 
   const { createInputSignature } = await loadKaspa();
   const ph = await placeholderSigScript(built.artifact);
-  const base = { entries, total, unlockAt: plan.lock.unlockAt, destination: plan.destination, fee: plan.fee };
+  const base = { entries, total, unlockAt: plan.lock.unlockAt, destination: plan.destination, fee: plan.fee, v2: versionOf(plan.lock) === CID_VERSION };
   const unsigned = await buildUnlockTx({ ...base, sigScripts: entries.map(() => ph) });
 
   const ownerEntry = { ...OWNER, address: book.cache.receive[OWNER.index] };
@@ -179,7 +174,7 @@ export async function executeUnlock({ connection, wallet, book, plan, password }
  * Contient aussi le Program ABI KCC-1 / KCC-2, recalculé à partir d'une recompilation vérifiée.
  */
 export async function backupJson(lock, networkId) {
-  const built = await buildFor(lock.ownerPubkey, networkId, lock.unlockAt);
+  const built = await buildFor(lock.ownerPubkey, networkId, lock.unlockAt, versionOf(lock));
   if (built.address !== lock.address) throw new SendError('Le contrat recompilé ne correspond pas à l’adresse enregistrée.');
   return JSON.stringify({
     kind: 'kcovenants.timelock.v1',
@@ -189,9 +184,10 @@ export async function backupJson(lock, networkId) {
     owner: { path: "m/44'/111111'/0'/0/0", pubkey: lock.ownerPubkey },
     unlockAt: lock.unlockAt,
     unlockAtIso: new Date(lock.unlockAt).toISOString(),
-    source: TIMELOCK_SOURCE,
+    contractVersion: versionOf(lock),
+    source: sourceOf(lock),
     compiler: COMPILER,
-    abi: programAbi(SPEC, [built]),
+    abi: programAbi(SPEC, [built], versionOf(lock)),
   }, null, 2);
 }
 

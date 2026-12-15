@@ -5,13 +5,14 @@ import { prepareSend, executeSend, getFeeTiers, parseKasAmount, validateRecipien
 import { WrongPasswordError } from '../wallet/vault-crypto.js';
 import { formatKas, unitFor } from '../wallet/balance.js';
 import {
-  LIMIT_SOURCE, MIN_AMOUNT, buildLimit, newLimitParams, limitRecord, limitState, roleOf, planWithdraw, planRecover,
+  LIMIT_SOURCE, sourceOf, MIN_AMOUNT, buildLimit, newLimitParams, limitRecord, limitState, roleOf, planWithdraw, planRecover,
   executeWithWallet, backupJson, importBackup,
 } from '../covenants/limit.js';
 import { daaToMs } from '../covenants/vault.js';
 import { saveLimit, removeLimit } from '../covenants/registry.js';
 import { relative } from './timelock.js';
 import { durationText, shortAddr } from './vault.js';
+import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.js';
 import { escapeHtml } from './status.js';
 import { backupActionsHtml, bindBackupActions } from './backup-file.js';
 
@@ -152,7 +153,7 @@ export function createLimitUI(root, { connection, getContext, onChanged }) {
         const built = await buildLimit(params, c.networkId);
         btn.textContent = 'Estimation…';
         const plan = await prepareSend({
-          connection, book: c.book, to: built.address, amount: fm.amount.value, max: false, feeRate: await feeRate(), networkId: c.networkId,
+          connection, book: c.book, to: built.address, amount: fm.amount.value, max: false, feeRate: await feeRate(), networkId: c.networkId, genesis: true,
         });
         busy = false;
         renderCreateReview({ plan, params, built });
@@ -192,7 +193,9 @@ export function createLimitUI(root, { connection, getContext, onChanged }) {
           <dt>Solde disponible après</dt><dd>${formatKas(plan.remaining)} ${u}</dd>
           <dt>Adresse du contrat</dt><dd class="mono small" title="${escapeHtml(built.address)}">${escapeHtml(shortAddr(built.address))}</dd>
           <dt>Réseau</dt><dd>${escapeHtml(plan.networkId)}</dd>
+          ${genesisRow(plan)}
         </dl>
+        ${GENESIS_HINT}
         <details class="source"><summary>Voir le contrat Silverscript</summary><pre class="mono small">${escapeHtml(LIMIT_SOURCE)}</pre></details>
       </section>
       <section class="card prose">
@@ -227,7 +230,7 @@ export function createLimitUI(root, { connection, getContext, onChanged }) {
       saveLimit(c.address, c.networkId, { ...limit, status: 'pending' });
       try {
         const res = await executeSend({ connection, book: c.book, plan, password: pw });
-        saveLimit(c.address, c.networkId, { ...limit, status: 'funded', fundTxId: res.finalTxId });
+        saveLimit(c.address, c.networkId, { ...limit, status: 'funded', fundTxId: res.finalTxId, covenantId: res.covenantId ?? undefined });
         busy = false;
         onChanged?.({ sent: res, plan });
         show('Limite créée', `
@@ -237,6 +240,7 @@ export function createLimitUI(root, { connection, getContext, onChanged }) {
             <p class="muted">Dernière étape : importez la sauvegarde dans le <strong>wallet de récupération</strong>.</p>
             ${backupActionsHtml()}
             <div class="field"><span class="muted">Transaction</span><div class="address mono small">${escapeHtml(res.finalTxId)}</div></div>
+        ${doneRow(res)}
             <button class="btn btn-primary btn-block" data-close>Terminé</button>
           </section>`, close);
         bindBackup(body, limit, c.networkId);
@@ -353,11 +357,12 @@ export function createLimitUI(root, { connection, getContext, onChanged }) {
           ${st && !st.ready && !empty ? `<dt>Prochain retrait</dt><dd>${escapeHtml(relative(waitMs))}</dd>` : ''}
           ${st && st.entries.length > 1 ? `<dt>Dépôts séparés</dt><dd>${st.entries.length} (chacun a son propre plafond)</dd>` : ''}
           <dt>Adresse du contrat</dt><dd class="mono small" title="${escapeHtml(limit.address)}">${escapeHtml(shortAddr(limit.address))}</dd>
+          ${covenantIdRows(limit, st?.entries ?? null)}
           ${limit.recoveryAddress ? `<dt>Récupération</dt><dd class="mono small" title="${escapeHtml(limit.recoveryAddress)}">${escapeHtml(shortAddr(limit.recoveryAddress))}</dd>` : ''}
           ${limit.lastTxId ? `<dt>Dernière opération</dt><dd class="mono small">${escapeHtml(limit.lastTxId.slice(0, 16))}…</dd>` : ''}
         </dl>
         ${error ? `<div class="inline-error">${escapeHtml(error)}</div>` : ''}
-        <details class="source"><summary>Voir le contrat Silverscript</summary><pre class="mono small">${escapeHtml(LIMIT_SOURCE)}</pre></details>
+        <details class="source"><summary>Voir le contrat Silverscript</summary><pre class="mono small">${escapeHtml(sourceOf(limit))}</pre></details>
         <strong class="small">Sauvegarde (.json)</strong>
         ${backupActionsHtml({ compact: true })}
       </section>

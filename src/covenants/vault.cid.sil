@@ -1,0 +1,58 @@
+pragma silverscript ^0.1.0;
+
+// kCovenants — Vault avec clé de récupération, version 2 avec Covenant ID (KIP-20).
+//
+// Deux clés :
+//   - owner    : clé du wallet (adresse de réception n° 0), utilisée au quotidien ;
+//   - recovery : clé de récupération, idéalement celle d'un AUTRE wallet conservé à part.
+//
+// État d'un octet : `unvaulting` (faux = « au coffre », vrai = « retrait en cours »).
+//
+// Règles de dépense (inchangées par rapport à la version 1) :
+//   1. unvault  (clé owner, phase « au coffre » uniquement)
+//        La sortie de même index doit être ce contrat en phase « retrait en cours » et recevoir au moins
+//        la valeur de l'entrée moins `maxFee`.
+//   2. complete (clé owner, phase « retrait en cours », après `delayDaa` de score DAA d'âge) : destination libre.
+//   3. recover  (clé recovery, n'importe quelle phase, à tout moment) : destination libre.
+//
+// Lignée Covenant ID (KIP-20), vérifiée par le contrat lui-même :
+//   - unvault : la continuation (sortie i) porte EXACTEMENT le Covenant ID de l'entrée i (ou aucun si l'entrée
+//     n'en a pas) ; si l'entrée en a un, la sortie i est sa seule sortie autorisée (contexte d'autorisation de
+//     l'entrée, KCC-1 §3.8). Le Covenant ID suit donc les fonds du coffre vers le retrait en cours.
+//   - complete et recover terminent la lignée : aucune sortie autorisée par cette entrée.
+//
+// Toute autre entrée est refusée (OP_RETURN généré par le compilateur pour un tag inconnu).
+contract RecoveryVault(pubkey owner, pubkey recovery, int delayDaa, int maxFee, bool initUnvaulting) {
+    byte[32] constant NO_COVENANT = byte[32](0x0000000000000000000000000000000000000000000000000000000000000000);
+
+    bool unvaulting = initUnvaulting;
+
+    entry unvault(sig ownerSig) {
+        require(!unvaulting);
+        require(checkSig(ownerSig, owner));
+        int i = this.activeInputIndex;
+        require(tx.outputs[i].value >= tx.inputs[i].value - maxFee);
+        validateOutputState(i, State { unvaulting: true });
+        byte[32] id = OpInputCovenantId(i);
+        require(OpOutputCovenantId(i) == id);
+        int n = OpAuthOutputCount(i);
+        if (id == NO_COVENANT) {
+            require(n == 0);
+        } else {
+            require(n == 1);
+            require(OpAuthOutputIdx(i, 0) == i);
+        }
+    }
+
+    entry complete(sig ownerSig) {
+        require(unvaulting);
+        require(this.ageDaa >= delayDaa);
+        require(checkSig(ownerSig, owner));
+        require(OpAuthOutputCount(this.activeInputIndex) == 0);
+    }
+
+    entry recover(sig recoverySig) {
+        require(checkSig(recoverySig, recovery));
+        require(OpAuthOutputCount(this.activeInputIndex) == 0);
+    }
+}

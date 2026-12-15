@@ -1,0 +1,49 @@
+pragma silverscript ^0.1.0;
+
+// kCovenants — Limite de dépense, version 2 avec Covenant ID (KIP-20).
+//
+// Deux clés : owner (adresse de réception n° 0 du wallet) et recovery (un AUTRE wallet).
+//
+// Règles de dépense (inchangées par rapport à la version 1) :
+//   1. withdraw (clé owner)
+//        - l'UTXO dépensée a au moins `periodDaa` de score DAA d'âge (verrou relatif, CSV) ;
+//        - au plus `maxPerPeriod` sompi quittent le contrat : si l'entrée vaut plus que le plafond, la sortie de
+//          même index revient à CE contrat avec au moins (valeur − plafond).
+//   2. recover (clé recovery) : à tout moment, sans plafond, vers n'importe quelle destination.
+//
+// Lignée Covenant ID (KIP-20), vérifiée par le contrat lui-même :
+//   - withdraw avec reste : le reste (sortie i) porte EXACTEMENT le Covenant ID de l'entrée (ou aucun si l'entrée
+//     n'en a pas) et, si l'entrée en a un, c'est sa seule sortie autorisée ;
+//   - withdraw sans reste et recover terminent la lignée : aucune sortie autorisée par cette entrée.
+//
+// Toute autre entrée est refusée (OP_RETURN généré par le compilateur pour un tag inconnu).
+contract SpendingLimit(pubkey owner, pubkey recovery, int maxPerPeriod, int periodDaa) {
+    byte[32] constant NO_COVENANT = byte[32](0x0000000000000000000000000000000000000000000000000000000000000000);
+
+    entry withdraw(sig ownerSig) {
+        require(this.ageDaa >= periodDaa);
+        require(checkSig(ownerSig, owner));
+        int i = this.activeInputIndex;
+        int remaining = tx.inputs[i].value - maxPerPeriod;
+        int n = OpAuthOutputCount(i);
+        if (remaining > 0) {
+            require(tx.outputs[i].scriptPubKey == tx.inputs[i].scriptPubKey);
+            require(tx.outputs[i].value >= remaining);
+            byte[32] id = OpInputCovenantId(i);
+            require(OpOutputCovenantId(i) == id);
+            if (id == NO_COVENANT) {
+                require(n == 0);
+            } else {
+                require(n == 1);
+                require(OpAuthOutputIdx(i, 0) == i);
+            }
+        } else {
+            require(n == 0);
+        }
+    }
+
+    entry recover(sig recoverySig) {
+        require(checkSig(recoverySig, recovery));
+        require(OpAuthOutputCount(this.activeInputIndex) == 0);
+    }
+}
