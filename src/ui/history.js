@@ -1,5 +1,5 @@
 // Liste des transactions (carte de l'accueil) + fiche détaillée.
-import { formatKas, unitFor } from '../wallet/balance.js';
+import { formatKas, unitFor } from '../wallet/balance.ts';
 import { explorerTxUrl, indexerHost } from '../history/indexer.js';
 import { escapeHtml } from './status.ts';
 

@@ -4,7 +4,7 @@
 //   4. Mot de passe   5. Confirmation explicite
 // La phrase n'existe qu'en mémoire pendant le parcours et n'est enregistrée que chiffrée.
 import { previewImport, createWallet, deleteWallet, normalizePhrase, DERIVATION_PATH } from '../wallet/wallet.js';
-import { formatKas, unitFor } from '../wallet/balance.js';
+import { formatKas, unitFor } from '../wallet/balance.ts';
 import { renderPasswordStep } from './password-step.js';
 import { escapeHtml } from './status.ts';
 

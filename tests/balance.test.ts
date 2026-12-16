@@ -1,7 +1,7 @@
 // Non-régression du suivi de solde (src/wallet/balance).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BalanceTracker, BalanceStatus, formatKas, unitFor, SOMPI_PER_KAS } from '../src/wallet/balance.js';
+import { BalanceTracker, BalanceStatus, formatKas, unitFor, SOMPI_PER_KAS } from '../src/wallet/balance.ts';
 import { Status } from '../src/node/connection.ts';
 
 test('formatage des montants', () => {

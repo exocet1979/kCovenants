@@ -18,7 +18,7 @@ import { compileProgram, entrySigScript, placeholderSigScript, programAbi, check
 import { CONTRACT_SPECS } from './specs.ts';
 import { withKeys } from '../wallet/wallet.js';
 import { SendError, validateRecipient } from '../wallet/send.js';
-import { formatKas, unitFor } from '../wallet/balance.js';
+import { formatKas, unitFor } from '../wallet/balance.ts';
 import { ownerPubkeyHex, OWNER } from './timelock.js';
 import { pubkeyFromAddress, rawSignature, COMPILER } from './vault.js';
 

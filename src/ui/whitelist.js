@@ -3,7 +3,7 @@
 // et import d'une sauvegarde.
 import { prepareSend, executeSend, getFeeTiers, parseKasAmount, validateRecipient, SendError } from '../wallet/send.js';
 import { WrongPasswordError } from '../wallet/vault-crypto.ts';
-import { formatKas, unitFor } from '../wallet/balance.js';
+import { formatKas, unitFor } from '../wallet/balance.ts';
 import {
   WHITELIST_SOURCE, sourceOf, MIN_AMOUNT, MAX_DESTINATIONS, PAY_MAX_INPUTS, buildWhitelist, newWhitelistParams, whitelistRecord,
   whitelistState, roleOf, planPay, planRecover, executeWithWallet, backupJson, importBackup,

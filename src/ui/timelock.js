@@ -2,7 +2,7 @@
 // et fiche d'un time-lock (état, sauvegarde, déblocage).
 import { prepareSend, executeSend, getFeeTiers, parseKasAmount, SendError } from '../wallet/send.js';
 import { WrongPasswordError } from '../wallet/vault-crypto.ts';
-import { formatKas, unitFor } from '../wallet/balance.js';
+import { formatKas, unitFor } from '../wallet/balance.ts';
 import {
   buildTimeLock, prepareUnlock, executeUnlock, backupJson, networkTime, TIMELOCK_SOURCE, sourceOf,
 } from '../covenants/timelock.js';

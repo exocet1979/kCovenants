@@ -11,7 +11,7 @@
 
 import { loadKaspa } from '../node/kaspa.ts';
 import { withKeys } from './wallet.js';
-import { SOMPI_PER_KAS } from './balance.js';
+import { SOMPI_PER_KAS } from './balance.ts';
 import { buildGenesis } from '../covenants/kip20.js';
 
 export class SendError extends Error {

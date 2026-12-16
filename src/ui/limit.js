@@ -3,7 +3,7 @@
 // récupération (wallet de récupération) et import d'une sauvegarde.
 import { prepareSend, executeSend, getFeeTiers, parseKasAmount, validateRecipient, SendError } from '../wallet/send.js';
 import { WrongPasswordError } from '../wallet/vault-crypto.ts';
-import { formatKas, unitFor } from '../wallet/balance.js';
+import { formatKas, unitFor } from '../wallet/balance.ts';
 import {
   LIMIT_SOURCE, sourceOf, MIN_AMOUNT, buildLimit, newLimitParams, limitRecord, limitState, roleOf, planWithdraw, planRecover,
   executeWithWallet, backupJson, importBackup,

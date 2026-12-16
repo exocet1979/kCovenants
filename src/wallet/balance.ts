@@ -6,6 +6,8 @@
 // - Les abonnements sont refaits à chaque connexion vérifiée (événement `ready`).
 
 import { Status } from '../node/connection.ts';
+import type { RpcClient } from '../../vendor/kaspa/kaspa.js';
+import { prop, eventDetail, errorMessage } from '../util/json.ts';
 
 export const BalanceStatus = Object.freeze({
   NONE: 'none',         // pas d'adresse (pas de wallet)
@@ -15,11 +17,43 @@ export const BalanceStatus = Object.freeze({
   NO_INDEX: 'no-index', // le nœud n'a pas d'index UTXO
   ERROR: 'error',
 });
+export type BalanceStatusValue = (typeof BalanceStatus)[keyof typeof BalanceStatus];
+
+/** État publié par le suivi de solde (événement `change`). */
+export interface BalanceState {
+  status: BalanceStatusValue;
+  /** Solde par adresse suivie (sompi). */
+  byAddress: Map<string, bigint>;
+  /** Solde total (sompi), null tant qu'il n'est pas connu. */
+  sompi?: bigint | null;
+  updatedAt?: Date | null;
+  error?: string | null;
+  /** Nœud non synchronisé : solde possiblement incomplet. */
+  partial?: boolean;
+}
+
+/** Ce que le suivi de solde utilise de la connexion au nœud (NodeConnection). */
+export interface BalanceSource extends EventTarget {
+  readonly isReady: boolean;
+  readonly state: { readonly status: string; readonly info?: { readonly hasUtxoIndex: boolean } | null };
+  readonly rpc: Pick<RpcClient, 'subscribeUtxosChanged' | 'unsubscribeUtxosChanged' | 'getBalancesByAddresses'> | null;
+}
+
+/** Événement `change` du suivi de solde : un CustomEvent dont le détail est l'état. */
+export class BalanceEvent extends CustomEvent<BalanceState> {}
 
 export const SOMPI_PER_KAS = 100_000_000n;
 
 export class BalanceTracker extends EventTarget {
-  constructor(connection) {
+  connection: BalanceSource;
+  addresses: string[];
+  /** Adresses abonnées sur la connexion courante. */
+  subscribed: Set<string>;
+  state: BalanceState;
+  _seq: number;
+  _timer: ReturnType<typeof setTimeout> | null;
+
+  constructor(connection: BalanceSource) {
     super();
     this.connection = connection;
     this.addresses = [];
@@ -33,25 +67,25 @@ export class BalanceTracker extends EventTarget {
       this.refresh();
     });
     connection.addEventListener('change', (e) => {
-      const s = e.detail.status;
-      if (this.addresses.length && ![Status.CONNECTED, Status.UNSYNCED].includes(s) && this.state.status !== BalanceStatus.OFFLINE) {
+      const s = prop(eventDetail(e), 'status');
+      if (this.addresses.length && s !== Status.CONNECTED && s !== Status.UNSYNCED && this.state.status !== BalanceStatus.OFFLINE) {
         // Le dernier solde connu reste affiché, marqué comme non à jour.
         this._set({ status: BalanceStatus.OFFLINE });
       }
     });
     connection.addEventListener('utxos-changed', () => {
-      clearTimeout(this._timer);
+      clearTimeout(this._timer ?? undefined);
       this._timer = setTimeout(() => this.refresh(), 250);
     });
   }
 
-  _set(patch) {
+  _set(patch: Partial<BalanceState>): void {
     this.state = { ...this.state, ...patch };
-    this.dispatchEvent(new CustomEvent('change', { detail: this.state }));
+    this.dispatchEvent(new BalanceEvent('change', { detail: this.state }));
   }
 
   /** Change l'ensemble des adresses suivies ([] = aucune). Le dernier solde connu est conservé si la liste s'étend. */
-  async setAddresses(addresses) {
+  async setAddresses(addresses: readonly string[]): Promise<void> {
     const next = [...new Set(addresses)];
     const same = next.length === this.addresses.length && next.every((a, i) => a === this.addresses[i]);
     if (same) return;
@@ -63,13 +97,13 @@ export class BalanceTracker extends EventTarget {
       this._set({ status: next.length ? BalanceStatus.OFFLINE : BalanceStatus.NONE, sompi: null, byAddress: new Map(), updatedAt: null, error: null });
     }
     if (removed.length && this.connection.isReady) {
-      try { await this.connection.rpc.unsubscribeUtxosChanged(removed); } catch { /* best effort */ }
+      try { await this.connection.rpc?.unsubscribeUtxosChanged(removed); } catch { /* best effort */ }
       removed.forEach((a) => this.subscribed.delete(a));
     }
     if (next.length || !wasEmpty) await this.refresh();
   }
 
-  async refresh() {
+  async refresh(): Promise<void> {
     const addresses = this.addresses;
     if (!addresses.length) return;
     const conn = this.connection;
@@ -86,6 +120,8 @@ export class BalanceTracker extends EventTarget {
     if (this.state.sompi == null) this._set({ status: BalanceStatus.LOADING });
     try {
       const rpc = conn.rpc;
+      // Connexion prête sans client RPC : impossible (isReady l'exige) ; traité comme une erreur du nœud.
+      if (!rpc) throw new TypeError('Client RPC absent.');
       const toSubscribe = addresses.filter((a) => !this.subscribed.has(a));
       if (toSubscribe.length) {
         await rpc.subscribeUtxosChanged(toSubscribe);
@@ -93,7 +129,7 @@ export class BalanceTracker extends EventTarget {
       }
       const { entries } = await rpc.getBalancesByAddresses({ addresses });
       if (seq !== this._seq || addresses !== this.addresses) return;
-      const byAddress = new Map();
+      const byAddress = new Map<string, bigint>();
       let total = 0n;
       for (const e of entries) {
         const b = BigInt(e.balance ?? 0n);
@@ -110,28 +146,28 @@ export class BalanceTracker extends EventTarget {
       });
     } catch (err) {
       if (seq !== this._seq || addresses !== this.addresses) return;
-      this._set({ status: BalanceStatus.ERROR, error: err?.message || String(err) });
+      this._set({ status: BalanceStatus.ERROR, error: errorMessage(err) });
     }
   }
 
   /** Adresses suivies ayant actuellement des fonds. */
-  fundedAddresses() {
-    return [...(this.state.byAddress ?? new Map())].filter(([, b]) => b > 0n).map(([a]) => a);
+  fundedAddresses(): string[] {
+    return [...(this.state.byAddress ?? new Map<string, bigint>())].filter(([, b]) => b > 0n).map(([a]) => a);
   }
 }
 
 /** Formate un montant en sompi (1 KAS = 10^8 sompi) en notation française, sans perte de précision. */
-export function formatKas(sompi, { maxDecimals = 8 } = {}) {
+export function formatKas(sompi: bigint | number | string | null | undefined, { maxDecimals = 8 }: { maxDecimals?: number } = {}): string {
   if (sompi === null || sompi === undefined) return '—';
   const v = BigInt(sompi);
   const neg = v < 0n;
   const abs = neg ? -v : v;
   const whole = abs / SOMPI_PER_KAS;
   let frac = (abs % SOMPI_PER_KAS).toString().padStart(8, '0').slice(0, maxDecimals).replace(/0+$/, '');
-  const wholeStr = whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  const wholeStr = whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '\u202f'); // espace fine insécable
   return `${neg ? '-' : ''}${wholeStr}${frac ? `,${frac}` : ''}`;
 }
 
-export function unitFor(networkId) {
+export function unitFor(networkId: string | null | undefined): 'TKAS' | 'KAS' {
   return networkId?.startsWith('testnet') ? 'TKAS' : 'KAS';
 }

@@ -39,3 +39,6 @@ export function errorMessage(err: unknown): string {
   const m = prop(err, 'message');
   return m ? String(m) : String(err);
 }
+
+/** Détail d'un événement (CustomEvent), non typé : à vérifier avant usage. */
+export const eventDetail = (e: Event): unknown => (e instanceof CustomEvent ? e.detail : undefined);

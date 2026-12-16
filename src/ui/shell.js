@@ -2,7 +2,7 @@
 // et barre de navigation en bas (thumb-first, Material 3 Expressive).
 import { Status } from '../node/connection.ts';
 import { STATUS_META, formatInt, escapeHtml } from './status.ts';
-import { BalanceStatus, formatKas, unitFor } from '../wallet/balance.js';
+import { BalanceStatus, formatKas, unitFor } from '../wallet/balance.ts';
 import { formatUsd, formatUnitPrice, sompiToUsd } from '../wallet/price.js';
 import kaspaMarkUrl from '../assets/kaspa-mark.svg?url';
 

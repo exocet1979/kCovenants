@@ -1,7 +1,7 @@
 // Écran « Adresses » : toutes les adresses suivies du wallet (réception et rendu de monnaie), avec leur solde.
 // Uniquement des données publiques (dérivées de la clé publique du compte).
 import { escapeHtml } from './status.ts';
-import { formatKas, unitFor } from '../wallet/balance.js';
+import { formatKas, unitFor } from '../wallet/balance.ts';
 import { GAP_LIMIT } from '../wallet/addresses.js';
 
 export function createAddressesScreen(root, { onDiscover, onNewAddress }) {
