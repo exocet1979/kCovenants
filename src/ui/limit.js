@@ -7,7 +7,7 @@ import { formatKas, unitFor } from '../wallet/balance.ts';
 import {
   LIMIT_SOURCE, sourceOf, MIN_AMOUNT, buildLimit, newLimitParams, limitRecord, limitState, roleOf, planWithdraw, planRecover,
   executeWithWallet, backupJson, importBackup,
-} from '../covenants/limit.js';
+} from '../covenants/limit.ts';
 import { daaToMs } from '../covenants/vault.ts';
 import { saveLimit, removeLimit } from '../covenants/registry.js';
 import { relative } from './timelock.js';

@@ -20,7 +20,7 @@ import { deadmanState } from './covenants/deadman.js';
 import { createWhitelistUI } from './ui/whitelist.js';
 import { whitelistState } from './covenants/whitelist.js';
 import { createLimitUI, periodText } from './ui/limit.js';
-import { limitState } from './covenants/limit.js';
+import { limitState } from './covenants/limit.ts';
 import { createVaultUI, durationText } from './ui/vault.js';
 import { vaultState, daaToMs } from './covenants/vault.ts';
 import { networkTime } from './covenants/timelock.ts';
