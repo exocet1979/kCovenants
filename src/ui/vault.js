@@ -8,7 +8,7 @@ import {
   VAULT_SOURCE, sourceOf, buildVault, newVaultParams, vaultRecord, vaultState, roleOf, planUnvault, planComplete, planRecover,
   executeWithWallet, backupJson, importBackup, daaToMs,
 } from '../covenants/vault.ts';
-import { saveVault, removeVault } from '../covenants/registry.js';
+import { saveVault, removeVault } from '../covenants/registry.ts';
 import { longDate, relative } from './timelock.js';
 import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.js';
 import { escapeHtml } from './status.ts';

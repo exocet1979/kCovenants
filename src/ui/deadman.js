@@ -8,7 +8,7 @@ import {
   executeWithWallet, backupJson, importBackup,
 } from '../covenants/deadman.ts';
 import { daaToMs } from '../covenants/vault.ts';
-import { saveDeadman, removeDeadman } from '../covenants/registry.js';
+import { saveDeadman, removeDeadman } from '../covenants/registry.ts';
 import { relative } from './timelock.js';
 import { shortAddr } from './vault.js';
 import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.js';

@@ -8,7 +8,7 @@ import {
   WHITELIST_SOURCE, sourceOf, MIN_AMOUNT, MAX_DESTINATIONS, PAY_MAX_INPUTS, buildWhitelist, newWhitelistParams, whitelistRecord,
   whitelistState, roleOf, planPay, planRecover, executeWithWallet, backupJson, importBackup,
 } from '../covenants/whitelist.ts';
-import { saveWhitelist, removeWhitelist } from '../covenants/registry.js';
+import { saveWhitelist, removeWhitelist } from '../covenants/registry.ts';
 import { shortAddr } from './vault.js';
 import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.js';
 import { escapeHtml } from './status.ts';

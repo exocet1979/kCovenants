@@ -2,7 +2,7 @@
 // stockage, fusion à l'enregistrement, suppression, effacement des time-locks, stockage absent ou corrompu.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import * as R from '../src/covenants/registry.js';
+import * as R from '../src/covenants/registry.ts';
 import { resetStorage } from './helpers/fixtures.ts';
 
 beforeEach(resetStorage);

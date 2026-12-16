@@ -6,7 +6,7 @@ import { formatKas, unitFor } from '../wallet/balance.ts';
 import {
   buildTimeLock, prepareUnlock, executeUnlock, backupJson, networkTime, TIMELOCK_SOURCE, sourceOf,
 } from '../covenants/timelock.ts';
-import { saveLock, removeLock } from '../covenants/registry.js';
+import { saveLock, removeLock } from '../covenants/registry.ts';
 import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.js';
 import { escapeHtml } from './status.ts';
 

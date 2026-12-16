@@ -9,7 +9,7 @@ import {
   executeWithWallet, backupJson, importBackup,
 } from '../covenants/limit.ts';
 import { daaToMs } from '../covenants/vault.ts';
-import { saveLimit, removeLimit } from '../covenants/registry.js';
+import { saveLimit, removeLimit } from '../covenants/registry.ts';
 import { relative } from './timelock.js';
 import { durationText, shortAddr } from './vault.js';
 import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.js';
