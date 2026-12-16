@@ -1,5 +1,5 @@
 import './styles.css';
-import { NodeConnection, NETWORKS, Status } from './node/connection.ts';
+import { NodeConnection, NETWORKS, Status, ConnectionEvent } from './node/connection.ts';
 import { renderShell } from './ui/shell.ts';
 import { createNodeScreen } from './ui/node-screen.ts';
 import { createWalletFlow } from './ui/create-wallet.ts';
@@ -13,27 +13,50 @@ import { loadWallet, deleteWallet, listWallets, setActiveWallet } from './wallet
 import { createWalletsScreen } from './ui/wallets.ts';
 import { AddressBook, clearAddressBook } from './wallet/addresses.ts';
 import { createAddressesScreen } from './ui/addresses.ts';
-import { createTimeLockUI, relative } from './ui/timelock.ts';
+import { createTimeLockUI, relative, isStoredLock } from './ui/timelock.ts';
 import { listLocks, listVaults, listLimits, listWhitelists, listDeadmen } from './covenants/registry.ts';
-import { createDeadmanUI, deadmanStatusText } from './ui/deadman.ts';
+import { createDeadmanUI, deadmanStatusText, isStoredDeadman } from './ui/deadman.ts';
 import { deadmanState } from './covenants/deadman.ts';
-import { createWhitelistUI } from './ui/whitelist.ts';
+import { createWhitelistUI, isStoredWhitelist } from './ui/whitelist.ts';
 import { whitelistState } from './covenants/whitelist.ts';
-import { createLimitUI, periodText } from './ui/limit.ts';
+import { createLimitUI, periodText, isStoredLimit } from './ui/limit.ts';
 import { limitState } from './covenants/limit.ts';
-import { createVaultUI, durationText } from './ui/vault.ts';
+import { createVaultUI, durationText, isStoredVault } from './ui/vault.ts';
 import { vaultState, daaToMs } from './covenants/vault.ts';
 import { networkTime } from './covenants/timelock.ts';
 import { formatKas, unitFor } from './wallet/balance.ts';
-import { BalanceTracker } from './wallet/balance.ts';
-import { PriceFeed } from './wallet/price.ts';
-import { HistoryService } from './history/history.ts';
+import { BalanceTracker, BalanceEvent } from './wallet/balance.ts';
+import { PriceFeed, PriceEvent } from './wallet/price.ts';
+import { HistoryService, HistoryEvent } from './history/history.ts';
 import { recordSend } from './history/local.ts';
 import { indexerHost } from './history/indexer.ts';
 import { mountHistory } from './ui/history.ts';
+import { el as find } from './ui/dom.ts';
+import { rpcFor } from './ui/context.ts';
+import { AddressBookEvent } from './wallet/addresses.ts';
+import type { RpcClient } from '../vendor/kaspa/kaspa.js';
+import type { PreparedSend, SendResult } from './wallet/send.ts';
+import type { StateRow } from './ui/shell.ts';
+
+declare global {
+  interface Window {
+    /** Objets de l'app exposés en développement, pour le débogage en console. */
+    __kc?: unknown;
+  }
+}
+
+/**
+ * Plan du dépôt qui a accompagné `sent` (un covenant ne transmet sent qu'avec le plan d'envoi, PreparedSend).
+ * Sans plan, même TypeError que la lecture directe `plan.networkId`.
+ */
+function sendPlanOf(plan: PreparedSend | { readonly op: string } | undefined): PreparedSend {
+  if (plan === undefined) throw new TypeError("Cannot read properties of undefined (reading 'networkId')");
+  if ('op' in plan) throw new TypeError('Plan d’opération inattendu pour un dépôt.');
+  return plan;
+}
 
 initTheme();
-const app = document.getElementById('app');
+const app = find(document, '#app', HTMLElement);
 const settings = loadSettings();
 const connection = new NodeConnection();
 connection.state.networkId = settings.networkId;
@@ -41,9 +64,9 @@ const balance = new BalanceTracker(connection);
 const history = new HistoryService();
 
 let wallet = loadWallet();
-let address = null;   // adresse de réception n° 0 : identifiant stable du wallet
-let book = null;      // carnet d'adresses HD du wallet sur le réseau courant
-let discovered = null; // carnet pour lequel la découverte a déjà été faite sur cette session
+let address: string | null = null;   // adresse de réception n° 0 : identifiant stable du wallet
+let book: AddressBook | null = null;      // carnet d'adresses HD du wallet sur le réseau courant
+let discovered: AddressBook | null = null; // carnet pour lequel la découverte a déjà été faite sur cette session
 
 const shell = renderShell(app, {
   onOpenNode: () => nodeScreen.open(),
@@ -68,7 +91,7 @@ const shell = renderShell(app, {
     limitUI.openCreate();
   },
   onOpenLimit: (addr) => {
-    const v = listLimits(address, settings.networkId).find((x) => x.address === addr);
+    const v = listLimits(String(address), settings.networkId).filter(isStoredLimit).find((x) => x.address === addr);
     if (v) limitUI.openDetail(v);
   },
   onNewWhitelist: () => {
@@ -77,7 +100,7 @@ const shell = renderShell(app, {
     whitelistUI.openCreate();
   },
   onOpenWhitelist: (addr) => {
-    const v = listWhitelists(address, settings.networkId).find((x) => x.address === addr);
+    const v = listWhitelists(String(address), settings.networkId).filter(isStoredWhitelist).find((x) => x.address === addr);
     if (v) whitelistUI.openDetail(v);
   },
   onNewDeadman: () => {
@@ -86,15 +109,15 @@ const shell = renderShell(app, {
     deadmanUI.openCreate();
   },
   onOpenDeadman: (addr) => {
-    const v = listDeadmen(address, settings.networkId).find((x) => x.address === addr);
+    const v = listDeadmen(String(address), settings.networkId).filter(isStoredDeadman).find((x) => x.address === addr);
     if (v) deadmanUI.openDetail(v);
   },
   onOpenVault: (addr) => {
-    const v = listVaults(address, settings.networkId).find((x) => x.address === addr);
+    const v = listVaults(String(address), settings.networkId).filter(isStoredVault).find((x) => x.address === addr);
     if (v) vaultUI.openDetail(v);
   },
   onOpenLock: (addr) => {
-    const lock = listLocks(address, settings.networkId).find((l) => l.address === addr);
+    const lock = listLocks(String(address), settings.networkId).filter(isStoredLock).find((l) => l.address === addr);
     if (lock) timeLockUI.openDetail(lock);
   },
   onOpenAddresses: () => { if (book) addressesScreen.open({ book, balance, networkId: settings.networkId }); },
@@ -141,7 +164,10 @@ const walletsScreen = createWalletsScreen(document.body, {
   onRenamed: () => { wallet = loadWallet(); shell.setWallet(wallet, book?.currentReceive ?? null); menu.setWallet(wallet, listWallets().length); },
 });
 
-const newAddress = () => book.newReceiveAddress();
+const newAddress = () => {
+  if (!book) throw new TypeError("Cannot read properties of null (reading 'newReceiveAddress')");
+  return book.newReceiveAddress();
+};
 const receive = createReceiveScreen(document.body, { onNewAddress: newAddress });
 const addressesScreen = createAddressesScreen(document.body, {
   onNewAddress: newAddress,
@@ -152,7 +178,7 @@ const sendScreen = createSendScreen(document.body, {
   connection,
   onSent: async (res, plan) => {
     if (res.finalTxId) {
-      recordSend({ networkId: plan.networkId, from: address, to: plan.to, amount: plan.received, fee: plan.fees, txid: res.finalTxId });
+      recordSend({ networkId: plan.networkId, from: String(address), to: plan.to, amount: plan.received, fee: plan.fees, txid: res.finalTxId });
     }
     // L'adresse de rendu a reçu des fonds : la suivante sera utilisée au prochain envoi.
     if (res.usedChange && book && plan.change.address === book.changeAddress.address) await book.commitChange();
@@ -167,9 +193,10 @@ const timeLockUI = createTimeLockUI(document.body, {
   getContext: () => ({ wallet, book, networkId: settings.networkId, address, balance: balance.state.sompi ?? 0n }),
   onChanged: async ({ sent, plan } = {}) => {
     if (sent?.finalTxId) {
-      recordSend({ networkId: plan.networkId, from: address, to: plan.to, amount: plan.received, fee: plan.fees, txid: sent.finalTxId });
+      const p = sendPlanOf(plan);
+      recordSend({ networkId: p.networkId, from: String(address), to: p.to, amount: p.received, fee: p.fees, txid: sent.finalTxId });
     }
-    if (sent?.usedChange && book && plan.change.address === book.changeAddress.address) await book.commitChange();
+    if (sent?.usedChange && book && sendPlanOf(plan).change.address === book.changeAddress.address) await book.commitChange();
     balance.refresh();
     history.refreshSoon(4000);
     refreshLocks();
@@ -182,9 +209,10 @@ const vaultUI = createVaultUI(document.body, {
   getContext: () => ({ wallet, book, networkId: settings.networkId, address, balance: balance.state.sompi ?? 0n }),
   onChanged: async ({ sent, plan, vaultOp } = {}) => {
     if (sent?.finalTxId) {
-      recordSend({ networkId: plan.networkId, from: address, to: plan.to, amount: plan.received, fee: plan.fees, txid: sent.finalTxId });
+      const p = sendPlanOf(plan);
+      recordSend({ networkId: p.networkId, from: String(address), to: p.to, amount: p.received, fee: p.fees, txid: sent.finalTxId });
     }
-    if (sent?.usedChange && book && plan.change.address === book.changeAddress.address) await book.commitChange();
+    if (sent?.usedChange && book && sendPlanOf(plan).change.address === book.changeAddress.address) await book.commitChange();
     if (sent || vaultOp) { balance.refresh(); history.refreshSoon(4000); }
     refreshLocks();
     setTimeout(refreshLocks, 4000);
@@ -196,9 +224,10 @@ const limitUI = createLimitUI(document.body, {
   getContext: () => ({ wallet, book, networkId: settings.networkId, address, balance: balance.state.sompi ?? 0n }),
   onChanged: async ({ sent, plan, limitOp } = {}) => {
     if (sent?.finalTxId) {
-      recordSend({ networkId: plan.networkId, from: address, to: plan.to, amount: plan.received, fee: plan.fees, txid: sent.finalTxId });
+      const p = sendPlanOf(plan);
+      recordSend({ networkId: p.networkId, from: String(address), to: p.to, amount: p.received, fee: p.fees, txid: sent.finalTxId });
     }
-    if (sent?.usedChange && book && plan.change.address === book.changeAddress.address) await book.commitChange();
+    if (sent?.usedChange && book && sendPlanOf(plan).change.address === book.changeAddress.address) await book.commitChange();
     if (sent || limitOp) { balance.refresh(); history.refreshSoon(4000); }
     refreshLocks();
     setTimeout(refreshLocks, 4000);
@@ -210,9 +239,10 @@ const whitelistUI = createWhitelistUI(document.body, {
   getContext: () => ({ wallet, book, networkId: settings.networkId, address, balance: balance.state.sompi ?? 0n }),
   onChanged: async ({ sent, plan, whitelistOp } = {}) => {
     if (sent?.finalTxId) {
-      recordSend({ networkId: plan.networkId, from: address, to: plan.to, amount: plan.received, fee: plan.fees, txid: sent.finalTxId });
+      const p = sendPlanOf(plan);
+      recordSend({ networkId: p.networkId, from: String(address), to: p.to, amount: p.received, fee: p.fees, txid: sent.finalTxId });
     }
-    if (sent?.usedChange && book && plan.change.address === book.changeAddress.address) await book.commitChange();
+    if (sent?.usedChange && book && sendPlanOf(plan).change.address === book.changeAddress.address) await book.commitChange();
     if (sent || whitelistOp) { balance.refresh(); history.refreshSoon(4000); }
     refreshLocks();
     setTimeout(refreshLocks, 4000);
@@ -224,9 +254,10 @@ const deadmanUI = createDeadmanUI(document.body, {
   getContext: () => ({ wallet, book, networkId: settings.networkId, address, balance: balance.state.sompi ?? 0n }),
   onChanged: async ({ sent, plan, deadmanOp } = {}) => {
     if (sent?.finalTxId) {
-      recordSend({ networkId: plan.networkId, from: address, to: plan.to, amount: plan.received, fee: plan.fees, txid: sent.finalTxId });
+      const p = sendPlanOf(plan);
+      recordSend({ networkId: p.networkId, from: String(address), to: p.to, amount: p.received, fee: p.fees, txid: sent.finalTxId });
     }
-    if (sent?.usedChange && book && plan.change.address === book.changeAddress.address) await book.commitChange();
+    if (sent?.usedChange && book && sendPlanOf(plan).change.address === book.changeAddress.address) await book.commitChange();
     if (sent || deadmanOp) { balance.refresh(); history.refreshSoon(4000); }
     refreshLocks();
     setTimeout(refreshLocks, 4000);
@@ -234,11 +265,11 @@ const deadmanUI = createDeadmanUI(document.body, {
 });
 
 /** État des dead man switches : échéance (alerte si proche ou dépassée pour le propriétaire, si réclamable pour le bénéficiaire). */
-async function deadmanRows(rpc) {
-  const list = wallet && address ? listDeadmen(address, settings.networkId) : [];
-  const rows = [];
+async function deadmanRows(rpc: RpcClient | null): Promise<StateRow<'deadman'>[]> {
+  const list = wallet && address ? listDeadmen(address, settings.networkId).filter(isStoredDeadman) : [];
+  const rows: StateRow<'deadman'>[] = [];
   for (const v of list) {
-    const base = { ...v, kind: 'deadman', noTotal: v.role === 'heir' };
+    const base = { ...v, kind: 'deadman' as const, noTotal: v.role === 'heir' };
     if (!rpc) { rows.push({ ...base, amount: null, stateText: 'Hors ligne' }); continue; }
     try {
       const st = await deadmanState(rpc, v);
@@ -250,11 +281,11 @@ async function deadmanRows(rpc) {
 }
 
 /** État des listes blanches : total et destinations. */
-async function whitelistRows(rpc) {
-  const list = wallet && address ? listWhitelists(address, settings.networkId) : [];
-  const rows = [];
+async function whitelistRows(rpc: RpcClient | null): Promise<StateRow<'whitelist'>[]> {
+  const list = wallet && address ? listWhitelists(address, settings.networkId).filter(isStoredWhitelist) : [];
+  const rows: StateRow<'whitelist'>[] = [];
   for (const v of list) {
-    const base = { ...v, kind: 'whitelist', noTotal: v.role === 'recovery' };
+    const base = { ...v, kind: 'whitelist' as const, noTotal: v.role === 'recovery' };
     if (!rpc) { rows.push({ ...base, amount: null, stateText: 'Hors ligne' }); continue; }
     try {
       const st = await whitelistState(rpc, v);
@@ -268,11 +299,11 @@ async function whitelistRows(rpc) {
 }
 
 /** État des limites de dépense : total, disponible sur la période ou délai avant le prochain retrait. */
-async function limitRows(rpc) {
-  const limits = wallet && address ? listLimits(address, settings.networkId) : [];
-  const rows = [];
+async function limitRows(rpc: RpcClient | null): Promise<StateRow<'limit'>[]> {
+  const limits = wallet && address ? listLimits(address, settings.networkId).filter(isStoredLimit) : [];
+  const rows: StateRow<'limit'>[] = [];
   for (const v of limits) {
-    const base = { ...v, kind: 'limit', noTotal: v.role === 'recovery' };
+    const base = { ...v, kind: 'limit' as const, noTotal: v.role === 'recovery' };
     if (!rpc) { rows.push({ ...base, amount: null, stateText: 'Hors ligne' }); continue; }
     try {
       const st = await limitState(rpc, v);
@@ -287,16 +318,16 @@ async function limitRows(rpc) {
 }
 
 /** État des vaults enregistrés : au coffre, retrait en cours (alerte), délai restant. */
-async function vaultRows(rpc) {
-  const vaults = wallet && address ? listVaults(address, settings.networkId) : [];
-  const rows = [];
+async function vaultRows(rpc: RpcClient | null): Promise<StateRow<'vault'>[]> {
+  const vaults = wallet && address ? listVaults(address, settings.networkId).filter(isStoredVault) : [];
+  const rows: StateRow<'vault'>[] = [];
   for (const v of vaults) {
-    const base = { ...v, kind: 'vault', noTotal: v.role === 'recovery' };
+    const base = { ...v, kind: 'vault' as const, noTotal: v.role === 'recovery' };
     if (!rpc) { rows.push({ ...base, amount: null, stateText: 'Hors ligne' }); continue; }
     try {
       const st = await vaultState(rpc, v);
       const total = st.vaulted.total + st.unvaulting.total;
-      let stateText;
+      let stateText: string;
       let alert = false;
       if (st.unvaulting.total > 0n) {
         alert = true;
@@ -314,8 +345,8 @@ async function vaultRows(rpc) {
 let locksSeq = 0;
 async function refreshLocks() {
   const seq = ++locksSeq;
-  const locks = wallet && address ? listLocks(address, settings.networkId) : [];
-  const fmt = { unit: unitFor(settings.networkId), format: (v) => formatKas(v), when: relative, now: Date.now() };
+  const locks = wallet && address ? listLocks(address, settings.networkId).filter(isStoredLock) : [];
+  const fmt = { unit: unitFor(settings.networkId), format: (v: bigint) => formatKas(v), when: relative, now: Date.now() };
   const hasVaults = wallet && address && (listVaults(address, settings.networkId).length > 0 || listLimits(address, settings.networkId).length > 0
     || listWhitelists(address, settings.networkId).length > 0 || listDeadmen(address, settings.networkId).length > 0);
   if ((!locks.length && !hasVaults) || !connection.isReady) {
@@ -325,14 +356,15 @@ async function refreshLocks() {
     return;
   }
   try {
-    const rpc = connection.rpc;
+    // isReady (vérifié ci-dessus) implique le client ; sinon la TypeError est absorbée par le catch, comme avant.
+    const rpc = rpcFor(connection, 'getBlockDagInfo');
     const now = await networkTime(rpc);
     const vrows = await vaultRows(rpc);
     const lrows = await limitRows(rpc);
     const wrows = await whitelistRows(rpc);
     const drows = await deadmanRows(rpc);
     const { entries } = locks.length ? await rpc.getUtxosByAddresses(locks.map((l) => l.address)) : { entries: [] };
-    const by = new Map();
+    const by = new Map<string, bigint>();
     for (const e of entries) {
       const a = e.address?.toString?.() ?? String(e.address);
       by.set(a, (by.get(a) ?? 0n) + BigInt(e.amount));
@@ -340,8 +372,8 @@ async function refreshLocks() {
     if (seq !== locksSeq) return;
     const rows = locks
       .map((l) => ({ ...l, amount: by.get(l.address) ?? 0n, open: now > l.unlockAt }))
-      .sort((a, b) => (a.amount === 0n) - (b.amount === 0n) || a.unlockAt - b.unlockAt);
-    const vsorted = [...vrows, ...drows].sort((a, b) => (b.alert === true) - (a.alert === true) || (a.amount === 0n) - (b.amount === 0n));
+      .sort((a, b) => Number(a.amount === 0n) - Number(b.amount === 0n) || a.unlockAt - b.unlockAt);
+    const vsorted = [...vrows, ...drows].sort((a, b) => Number(b.alert === true) - Number(a.alert === true) || Number(a.amount === 0n) - Number(b.amount === 0n));
     shell.setLocks([...vsorted, ...lrows, ...wrows, ...rows], { ...fmt, now });
   } catch { /* état réseau indisponible : on réessaiera au prochain rafraîchissement */ }
 }
@@ -362,16 +394,16 @@ const menu = createMenu(shell.settingsHost, {
     configureHistory();
   },
 });
-menu.mountNode(document.getElementById('node-summary'));
+menu.mountNode(find(document, '#node-summary', HTMLElement));
 
 let walletSeq = 0;
 // Arrivée sur un autre wallet (changement, création, import, suppression) : on repart de l'accueil.
-function enterWallet() {
+function enterWallet(): Promise<void> {
   shell.showView('home');
   return refreshWallet();
 }
 
-async function refreshWallet() {
+async function refreshWallet(): Promise<void> {
   const seq = ++walletSeq;
   // Changement de wallet ou de réseau : l'ancien carnet ne doit plus rien déclencher, ni rester affiché.
   book?.removeEventListener('change', onBookChange);
@@ -392,8 +424,9 @@ async function refreshWallet() {
   if (connection.isReady) discover();
 }
 
-async function onBookChange(e) {
-  const rotatedFrom = e?.detail?.rotatedFrom;
+async function onBookChange(e?: Event): Promise<void> {
+  // Appelé par le carnet (AddressBookEvent) ou directement, sans événement.
+  const rotatedFrom = e instanceof AddressBookEvent ? e.detail?.rotatedFrom : undefined;
   if (book && rotatedFrom != null) receive.rotated(book.currentReceive, rotatedFrom);
   if (book) shell.setReceive(book.currentReceive);
   configureHistory();
@@ -402,7 +435,7 @@ async function onBookChange(e) {
   await balance.setAddresses(book ? book.trackedAddresses() : []);
 }
 
-function configureHistory() {
+function configureHistory(): void {
   history.configure({
     networkId: settings.networkId,
     walletKey: address,
@@ -411,7 +444,7 @@ function configureHistory() {
   });
 }
 
-function updateAddressSummary() {
+function updateAddressSummary(): void {
   if (!book) return;
   const n = book.tracked().length;
   const funded = balance.fundedAddresses().length;
@@ -421,7 +454,7 @@ function updateAddressSummary() {
 }
 
 /** Recherche des adresses utilisées (une fois par wallet et par session, ou à la demande). */
-async function discover() {
+async function discover(): Promise<Awaited<ReturnType<AddressBook['discover']>>> {
   if (!book || !connection.isReady) throw new Error('Aucun nœud connecté.');
   const b = book;
   discovered = b;
@@ -432,18 +465,19 @@ connection.addEventListener('ready', () => {
 });
 
 const historyView = mountHistory({
-  listEl: document.getElementById('tx-list'),
-  sourceEl: document.getElementById('tx-source'),
+  listEl: find(document, '#tx-list', HTMLElement),
+  sourceEl: find(document, '#tx-source', HTMLElement),
   getNetworkId: () => settings.networkId,
   onLoadMore: () => history.loadMore(),
   onRetry: () => history.refresh(),
   onOpenSettings: () => menu.open(),
 });
-history.addEventListener('change', (e) => historyView.update(e.detail, { hasWallet: !!wallet }));
+history.addEventListener('change', (e) => { if (e instanceof HistoryEvent) historyView.update(e.detail, { hasWallet: !!wallet }); });
 
 // Le solde a changé (réception, confirmation d'un envoi) : l'historique est relu quand l'indexeur l'a vu.
-let lastSompi = null;
+let lastSompi: bigint | null = null;
 balance.addEventListener('change', (e) => {
+  if (!(e instanceof BalanceEvent)) return;
   // Des fonds sur une adresse plus récente que la dernière connue (ex. adresse de réception neuve) : on la note.
   if (book && e.detail.status === 'ok') book.markUsed(balance.fundedAddresses());
   updateAddressSummary();
@@ -454,20 +488,21 @@ balance.addEventListener('change', (e) => {
   if (s != null) lastSompi = s;
 });
 
-function connect() {
+function connect(): void {
   settings.autoConnect = true;
   saveSettings(settings);
   connection.connect({ networkId: settings.networkId, mode: settings.mode, url: settings.url });
 }
 
-balance.addEventListener('change', (e) => shell.setBalance(e.detail, settings.networkId));
+balance.addEventListener('change', (e) => { if (e instanceof BalanceEvent) shell.setBalance(e.detail, settings.networkId); });
 
 // Cours du KAS en dollars (affichage seulement).
 const price = new PriceFeed();
-price.addEventListener('change', (e) => shell.setPrice(e.detail));
+price.addEventListener('change', (e) => { if (e instanceof PriceEvent) shell.setPrice(e.detail); });
 price.start();
 
 connection.addEventListener('change', (e) => {
+  if (!(e instanceof ConnectionEvent)) return;
   shell.update(e.detail);
   nodeScreen.update(e.detail);
 });
