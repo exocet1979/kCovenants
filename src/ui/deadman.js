@@ -9,7 +9,7 @@ import {
 } from '../covenants/deadman.ts';
 import { daaToMs } from '../covenants/vault.ts';
 import { saveDeadman, removeDeadman } from '../covenants/registry.ts';
-import { relative } from './timelock.js';
+import { relative } from './timelock.ts';
 import { shortAddr } from './vault.js';
 import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.ts';
 import { escapeHtml } from './status.ts';

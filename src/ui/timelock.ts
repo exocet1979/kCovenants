@@ -9,6 +9,42 @@ import {
 import { saveLock, removeLock } from '../covenants/registry.ts';
 import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.ts';
 import { escapeHtml } from './status.ts';
+import { el as find, all, control } from './dom.ts';
+import { bookOf, rpcFor, walletOf } from './context.ts';
+import type { CovenantContext } from './context.ts';
+import type { PreparedSend, SendConnection, SendResult } from '../wallet/send.ts';
+import type { BuiltTimeLock, TimeLockRef, UnlockPlan } from '../covenants/timelock.ts';
+import type { UtxoEntry } from '../covenants/kip20.ts';
+import { errorMessage, prop } from '../util/json.ts';
+
+/** Fiche d'un time-lock dans le registre local (données publiques uniquement). */
+export interface StoredLock extends TimeLockRef {
+  /** Montant déposé (sompi, en texte). */
+  readonly amount?: string;
+  readonly createdAt?: number;
+  readonly status?: string;
+  readonly fundTxId?: string;
+  readonly unlockTxId?: string;
+  readonly covenantId?: string;
+}
+
+/** Événement transmis à l'app après un dépôt (sent + plan) ou un déblocage (unlocked). */
+export interface TimeLockChange {
+  sent?: SendResult;
+  plan?: PreparedSend;
+  unlocked?: { txid: string };
+}
+
+export interface TimeLockUI {
+  openCreate(): void;
+  openDetail(lock: StoredLock): void;
+}
+
+/** Saisie en cours du formulaire de création. */
+interface TimeLockDraft { amount: string; preset: string | null; unlockAt: number }
+
+/** Création vérifiée, présentée pour confirmation. */
+interface CreateReview { plan: PreparedSend; built: BuiltTimeLock; unlockAt: number; now: number }
 
 const PRESETS = [
   { id: '10m', label: '10 min', ms: 10 * 60_000, hint: 'pour tester' },
@@ -20,7 +56,11 @@ const PRESETS = [
 
 const BACK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>';
 
-export function createTimeLockUI(root, { connection, getContext, onChanged }) {
+export function createTimeLockUI(root: HTMLElement, { connection, getContext, onChanged }: {
+  connection: SendConnection;
+  getContext: () => CovenantContext;
+  onChanged?: (change: TimeLockChange) => void;
+}): TimeLockUI {
   const el = document.createElement('div');
   el.className = 'sheet';
   el.hidden = true;
@@ -36,11 +76,11 @@ export function createTimeLockUI(root, { connection, getContext, onChanged }) {
       <div class="step-body" data-body></div>
     </div>`;
   root.appendChild(el);
-  const body = el.querySelector('[data-body]');
-  const title = el.querySelector('[data-title]');
+  const body = find(el, '[data-body]', HTMLElement);
+  const title = find(el, '[data-title]', HTMLElement);
   let busy = false;
-  let back = null;
-  let timer = null;
+  let back: (() => void) | null = null;
+  let timer: ReturnType<typeof setInterval> | undefined;
 
   const ctx = () => getContext(); // { wallet, book, networkId, address, balance }
   const unit = () => unitFor(ctx().networkId);
@@ -50,10 +90,10 @@ export function createTimeLockUI(root, { connection, getContext, onChanged }) {
     body.innerHTML = '';
     clearInterval(timer);
   };
-  el.querySelector('[data-back]').addEventListener('click', () => { if (!busy) (back ?? close)(); });
+  find(el, '[data-back]', HTMLElement).addEventListener('click', () => { if (!busy) (back ?? close)(); });
   el.addEventListener('click', (e) => { if (e.target === el) close(); });
 
-  const show = (t, html, onBack = null) => {
+  const show = (t: string, html: string, onBack: (() => void) | null = null): void => {
     title.textContent = t;
     body.innerHTML = html;
     back = onBack;
@@ -61,11 +101,11 @@ export function createTimeLockUI(root, { connection, getContext, onChanged }) {
   };
 
   // --- Création : paramètres --------------------------------------------------
-  let draft = null; // { amount, unlockAt, preset }
+  let draft: TimeLockDraft | null = null; // { amount, unlockAt, preset }
 
-  async function renderCreate() {
+  async function renderCreate(): Promise<void> {
     const now = await safeNetworkTime();
-    const d = draft ?? { amount: '', preset: '1d', unlockAt: roundUp(now + 86_400_000) };
+    const d: TimeLockDraft = draft ?? { amount: '', preset: '1d', unlockAt: roundUp(now + 86_400_000) };
     show('Nouveau time-lock', `
       <section class="card prose tl-intro">
         ${timelineSvg()}
@@ -92,60 +132,66 @@ export function createTimeLockUI(root, { connection, getContext, onChanged }) {
         <div class="inline-error" data-err hidden></div>
         <button class="btn btn-primary btn-block" type="submit">Vérifier le time-lock</button>
       </form>`);
-    const fm = body.querySelector('[data-form]');
-    const rel = body.querySelector('[data-rel]');
+    const fm = find(body, '[data-form]', HTMLFormElement);
+    const dateField = () => control(fm, 'date', HTMLInputElement);
+    const amountField = () => control(fm, 'amount', HTMLInputElement);
+    const rel = find(body, '[data-rel]', HTMLElement);
     const updateRel = () => {
-      const t = fromLocalInput(fm.date.value);
+      const t = fromLocalInput(dateField().value);
       rel.textContent = t ? `S’ouvre ${relative(t - now)} · ${longDate(t)}` : '';
     };
     updateRel();
-    body.querySelectorAll('[data-preset]').forEach((b) => b.addEventListener('click', () => {
+    all(body, '[data-preset]', HTMLElement).forEach((b) => b.addEventListener('click', () => {
       const p = PRESETS.find((x) => x.id === b.dataset.preset);
-      fm.date.value = toLocalInput(roundUp(now + p.ms));
-      body.querySelectorAll('[data-preset]').forEach((x) => x.classList.toggle('on', x === b));
+      // Chaque puce porte l'id d'un préréglage.
+      if (!p) throw new TypeError("Cannot read properties of undefined (reading 'ms')");
+      dateField().value = toLocalInput(roundUp(now + p.ms));
+      all(body, '[data-preset]', HTMLElement).forEach((x) => x.classList.toggle('on', x === b));
       updateRel();
     }));
-    fm.date.addEventListener('input', () => {
-      body.querySelectorAll('[data-preset]').forEach((x) => x.classList.remove('on'));
+    dateField().addEventListener('input', () => {
+      all(body, '[data-preset]', HTMLElement).forEach((x) => x.classList.remove('on'));
       updateRel();
     });
     fm.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (busy) return;
-      body.querySelectorAll('.field-error, [data-err]').forEach((x) => { x.hidden = true; });
-      const preset = body.querySelector('[data-preset].on')?.dataset.preset ?? null;
-      const unlockAt = fromLocalInput(fm.date.value);
-      draft = { amount: fm.amount.value, preset, unlockAt: unlockAt ?? d.unlockAt };
-      const fail = (sel, msg) => { const x = body.querySelector(sel); x.hidden = false; x.textContent = msg; };
-      try { parseKasAmount(fm.amount.value); } catch (ex) { fail('[data-err-amount]', ex.message); return; }
+      all(body, '.field-error, [data-err]', HTMLElement).forEach((x) => { x.hidden = true; });
+      const on = body.querySelector('[data-preset].on');
+      const preset = (on instanceof HTMLElement ? on.dataset.preset : undefined) ?? null;
+      const unlockAt = fromLocalInput(dateField().value);
+      draft = { amount: amountField().value, preset, unlockAt: unlockAt ?? d.unlockAt };
+      const fail = (sel: string, msg: string) => { const x = find(body, sel, HTMLElement); x.hidden = false; x.textContent = msg; };
+      // parseKasAmount ne lève que des SendError (message toujours présent).
+      try { parseKasAmount(amountField().value); } catch (ex) { fail('[data-err-amount]', String(prop(ex, 'message'))); return; }
       if (!unlockAt) { fail('[data-err-date]', 'Choisissez une date de déblocage.'); return; }
       if (unlockAt <= now + 60_000) { fail('[data-err-date]', 'La date doit être au moins une minute dans le futur.'); return; }
       if (unlockAt > now + 10 * 365 * 86_400_000) { fail('[data-err-date]', 'Date trop lointaine (10 ans maximum).'); return; }
-      const btn = fm.querySelector('button[type="submit"]');
+      const btn = find(fm, 'button[type="submit"]', HTMLButtonElement);
       busy = true; btn.disabled = true; btn.textContent = 'Compilation du contrat…';
       try {
         const c = ctx();
-        const built = await buildTimeLock(c.wallet, c.networkId, unlockAt);
+        const built = await buildTimeLock(walletOf(c), c.networkId, unlockAt);
         btn.textContent = 'Estimation…';
-        const tiers = await getFeeTiers(connection.rpc);
+        const tiers = await getFeeTiers(rpcFor(connection, 'getFeeEstimate'));
         const tier = tiers.find((t) => t.id === 'normal') ?? tiers[0];
         const plan = await prepareSend({
-          connection, book: c.book, to: built.address, amount: fm.amount.value, max: false, feeRate: tier.feeRate, networkId: c.networkId, genesis: true,
+          connection, book: bookOf(c), to: built.address, amount: amountField().value, max: false, feeRate: tier.feeRate, networkId: c.networkId, genesis: true,
         });
         busy = false;
         renderCreateReview({ plan, built, unlockAt, now });
       } catch (ex) {
         busy = false; btn.disabled = false; btn.textContent = 'Vérifier le time-lock';
         const target = ex instanceof SendError && ex.code === 'amount' ? '[data-err-amount]' : '[data-err]';
-        fail(target, ex?.message || String(ex));
+        fail(target, errorMessage(ex));
       }
     });
   }
 
   // --- Création : récapitulatif + confirmation --------------------------------
-  function renderCreateReview({ plan, built, unlockAt, now }, message) {
+  function renderCreateReview({ plan, built, unlockAt, now }: CreateReview, message?: string): void {
     const u = unit();
-    const lock = { address: built.address, unlockAt, ownerPubkey: built.ownerPubkey, amount: String(plan.received), version: built.version, createdAt: Date.now() };
+    const lock: StoredLock = { address: built.address, unlockAt, ownerPubkey: built.ownerPubkey, amount: String(plan.received), version: built.version, createdAt: Date.now() };
     show('Confirmer le time-lock', `
       <section class="card review">
         <div class="review-amount">
@@ -185,74 +231,78 @@ export function createTimeLockUI(root, { connection, getContext, onChanged }) {
         <div class="inline-error" data-err ${message ? '' : 'hidden'}>${message ? escapeHtml(message) : ''}</div>
         <button class="btn btn-primary btn-block" type="submit" disabled>Signer et verrouiller</button>
       </form>`, () => renderCreate());
-    const fm = body.querySelector('[data-form]');
-    const btn = fm.querySelector('button[type="submit"]');
-    fm.ack.addEventListener('change', () => { btn.disabled = !fm.ack.checked; });
+    const fm = find(body, '[data-form]', HTMLFormElement);
+    const btn = find(fm, 'button[type="submit"]', HTMLButtonElement);
+    const ack = () => control(fm, 'ack', HTMLInputElement);
+    const pwField = () => control(fm, 'pw', HTMLInputElement);
+    ack().addEventListener('change', () => { btn.disabled = !ack().checked; });
     prepareBackup(lock, plan.networkId);
-    body.querySelector('[data-dl]').addEventListener('click', () => download(lock, plan.networkId));
+    find(body, '[data-dl]', HTMLElement).addEventListener('click', () => download(lock, plan.networkId));
     fm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (busy || !fm.ack.checked) return;
-      const pw = fm.pw.value;
-      fm.pw.value = '';
+      if (busy || !ack().checked) return;
+      const pw = pwField().value;
+      pwField().value = '';
       if (!pw) return;
       busy = true; btn.disabled = true; btn.textContent = 'Signature et diffusion…';
       const c = ctx();
       // Enregistré AVANT la diffusion : si la page se ferme ensuite, le time-lock reste retrouvable.
-      saveLock(c.address, c.networkId, { ...lock, status: 'pending' });
+      const pending: StoredLock = { ...lock, status: 'pending' };
+      saveLock(String(c.address), c.networkId, pending);
       try {
-        const res = await executeSend({ connection, book: c.book, plan, password: pw });
-        saveLock(c.address, c.networkId, { ...lock, status: 'funded', fundTxId: res.finalTxId, covenantId: res.covenantId ?? undefined });
+        const res = await executeSend({ connection, book: bookOf(c), plan, password: pw });
+        const funded: StoredLock = { ...lock, status: 'funded', fundTxId: res.finalTxId, covenantId: res.covenantId ?? undefined };
+        saveLock(String(c.address), c.networkId, funded);
         busy = false;
         onChanged?.({ sent: res, plan });
         renderCreateDone(lock, res);
       } catch (ex) {
         busy = false;
-        if (!(ex?.txids?.length)) {
+        if (!(prop(prop(ex, 'txids'), 'length'))) {
           // Rien n'a été diffusé : on retire l'entrée provisoire.
-          removeLock(c.address, c.networkId, lock.address);
+          removeLock(String(c.address), c.networkId, lock.address);
         }
         if (ex instanceof WrongPasswordError) {
           btn.disabled = false; btn.textContent = 'Signer et verrouiller';
-          const err = body.querySelector('[data-err]');
+          const err = find(body, '[data-err]', HTMLElement);
           err.hidden = false; err.textContent = 'Mot de passe incorrect. Rien n’a été signé.';
-          fm.pw.focus();
+          pwField().focus();
           return;
         }
         if (ex instanceof SendError && ex.code === 'changed') { draft = null; renderCreate(); return; }
-        renderCreateReview({ plan, built, unlockAt, now }, ex?.message || String(ex));
+        renderCreateReview({ plan, built, unlockAt, now }, errorMessage(ex));
       }
     });
   }
 
-  function renderCreateDone(lock, res) {
+  function renderCreateDone(lock: StoredLock, res: SendResult): void {
     show('Time-lock créé', `
       <section class="card prose done">
         <div class="done-icon">🔒</div>
-        <strong>${formatKas(BigInt(lock.amount))} ${unit()} verrouillés</strong>
+        <strong>${formatKas(BigInt(String(lock.amount)))} ${unit()} verrouillés</strong>
         <p class="muted">Jusqu’au ${escapeHtml(longDate(lock.unlockAt))}. Le contrat apparaît dans la section Covenants.</p>
         <div class="field"><span class="muted">Transaction</span><div class="address mono small">${escapeHtml(res.finalTxId)}</div></div>
         ${doneRow(res)}
         <button class="btn btn-primary btn-block" data-close>Terminé</button>
       </section>`, close);
-    body.querySelector('[data-close]').addEventListener('click', close);
+    find(body, '[data-close]', HTMLElement).addEventListener('click', close);
   }
 
   // --- Fiche d'un time-lock ----------------------------------------------------
-  async function renderDetail(lock) {
+  async function renderDetail(lock: StoredLock): Promise<void> {
     show('Time-lock', '<section class="card prose"><p class="muted">Lecture du contrat…</p></section>', close);
     const c = ctx();
-    let funds = null;
-    let utxos = null;
-    let now = null;
-    let error = null;
+    let funds: bigint | null = null;
+    let utxos: UtxoEntry[] | null = null;
+    let now: number | null = null;
+    let error: string | null = null;
     try {
       if (!connection.isReady) throw new Error('Aucun nœud connecté.');
-      const { entries } = await connection.rpc.getUtxosByAddresses([lock.address]);
+      const { entries } = await rpcFor(connection, 'getUtxosByAddresses').getUtxosByAddresses([lock.address]);
       utxos = entries;
       funds = entries.reduce((s, e) => s + BigInt(e.amount), 0n);
-      now = await networkTime(connection.rpc);
-    } catch (ex) { error = ex?.message || String(ex); }
+      now = await networkTime(rpcFor(connection, 'getBlockDagInfo'));
+    } catch (ex) { error = errorMessage(ex); }
     const u = unit();
     const open = now != null && now > lock.unlockAt;
     const empty = funds === 0n;
@@ -287,15 +337,17 @@ export function createTimeLockUI(root, { connection, getContext, onChanged }) {
           : `<button class="btn btn-primary btn-block" disabled>Débloquer (disponible après l’échéance)</button>`}
       </section>` : ''}`, close);
     prepareBackup(lock, c.networkId);
-    body.querySelector('[data-dl]').addEventListener('click', () => download(lock, c.networkId));
-    body.querySelector('[data-copy]').addEventListener('click', async (e) => {
-      try { await navigator.clipboard.writeText(lock.address); e.target.textContent = 'Copiée ✓'; } catch { e.target.textContent = 'Échec'; }
+    find(body, '[data-dl]', HTMLElement).addEventListener('click', () => download(lock, c.networkId));
+    const copy = find(body, '[data-copy]', HTMLElement);
+    copy.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(lock.address); copy.textContent = 'Copiée ✓'; } catch { copy.textContent = 'Échec'; }
     });
     body.querySelector('[data-unlock]')?.addEventListener('click', () => startUnlock(lock));
     if (!open && now != null) {
       const startedAt = Date.now();
+      const networkNow = now;
       timer = setInterval(() => {
-        const left = lock.unlockAt - (now + (Date.now() - startedAt));
+        const left = lock.unlockAt - (networkNow + (Date.now() - startedAt));
         const cd = body.querySelector('[data-countdown]');
         if (cd) cd.textContent = relative(left);
         if (left < -15_000) renderDetail(lock); // le temps médian du réseau a un léger retard
@@ -303,27 +355,28 @@ export function createTimeLockUI(root, { connection, getContext, onChanged }) {
     }
   }
 
-  async function startUnlock(lock, message) {
+  async function startUnlock(lock: StoredLock, message?: string): Promise<void> {
     const c = ctx();
-    const btn = body.querySelector('[data-unlock]');
+    const found = body.querySelector('[data-unlock]');
+    const btn = found instanceof HTMLButtonElement ? found : null;
     if (btn) { btn.disabled = true; btn.textContent = 'Préparation…'; }
-    let plan;
+    let plan: UnlockPlan<StoredLock>;
     try {
-      const tiers = await getFeeTiers(connection.rpc);
+      const tiers = await getFeeTiers(rpcFor(connection, 'getFeeEstimate'));
       const tier = tiers.find((t) => t.id === 'normal') ?? tiers[0];
-      plan = await prepareUnlock({ connection, wallet: c.wallet, lock, destination: c.book.currentReceive.address, feeRate: tier.feeRate, networkId: c.networkId });
+      plan = await prepareUnlock({ connection, wallet: walletOf(c), lock, destination: bookOf(c).currentReceive.address, feeRate: tier.feeRate, networkId: c.networkId });
     } catch (ex) {
       if (btn) { btn.disabled = false; btn.textContent = 'Débloquer vers mon wallet'; }
       const box = document.createElement('div');
       box.className = 'inline-error';
-      box.textContent = ex?.message || String(ex);
+      box.textContent = errorMessage(ex);
       btn?.after(box);
       return;
     }
     renderUnlockReview(plan, message);
   }
 
-  function renderUnlockReview(plan, message) {
+  function renderUnlockReview(plan: UnlockPlan<StoredLock>, message?: string): void {
     const u = unit();
     show('Débloquer', `
       <section class="card review">
@@ -331,7 +384,7 @@ export function createTimeLockUI(root, { connection, getContext, onChanged }) {
           <span class="muted">Vous recevez</span>
           <strong>${formatKas(plan.received)} <em>${u}</em></strong>
         </div>
-        <div class="field"><span class="muted">Vers (votre adresse de réception n° ${ctx().book.currentReceive.index})</span>
+        <div class="field"><span class="muted">Vers (votre adresse de réception n° ${bookOf(ctx()).currentReceive.index})</span>
           <div class="address mono small">${escapeHtml(plan.destination)}</div></div>
         <dl class="summary">
           <dt>Montant verrouillé</dt><dd>${formatKas(plan.total)} ${u}</dd>
@@ -346,22 +399,23 @@ export function createTimeLockUI(root, { connection, getContext, onChanged }) {
         <div class="inline-error" data-err ${message ? '' : 'hidden'}>${message ? escapeHtml(message) : ''}</div>
         <button class="btn btn-primary btn-block" type="submit">Signer et débloquer</button>
       </form>`, () => renderDetail(plan.lock));
-    const fm = body.querySelector('[data-form]');
-    fm.pw.focus();
+    const fm = find(body, '[data-form]', HTMLFormElement);
+    const pwField = () => control(fm, 'pw', HTMLInputElement);
+    pwField().focus();
     fm.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (busy) return;
-      const pw = fm.pw.value;
-      fm.pw.value = '';
+      const pw = pwField().value;
+      pwField().value = '';
       if (!pw) return;
-      const btn = fm.querySelector('button');
+      const btn = find(fm, 'button', HTMLButtonElement);
       busy = true; btn.disabled = true; btn.textContent = 'Signature et diffusion…';
       const c = ctx();
       try {
-        const res = await executeUnlock({ connection, wallet: c.wallet, book: c.book, plan, password: pw });
+        const res = await executeUnlock({ connection, wallet: walletOf(c), book: bookOf(c), plan, password: pw });
         busy = false;
-        const lock = { ...plan.lock, status: 'unlocked', unlockTxId: res.txid };
-        saveLock(c.address, c.networkId, lock);
+        const lock: StoredLock = { ...plan.lock, status: 'unlocked', unlockTxId: res.txid };
+        saveLock(String(c.address), c.networkId, lock);
         onChanged?.({ unlocked: res });
         show('Fonds débloqués', `
           <section class="card prose done">
@@ -371,11 +425,11 @@ export function createTimeLockUI(root, { connection, getContext, onChanged }) {
             <div class="field"><span class="muted">Transaction</span><div class="address mono small">${escapeHtml(res.txid)}</div></div>
             <button class="btn btn-primary btn-block" data-close>Terminé</button>
           </section>`, close);
-        body.querySelector('[data-close]').addEventListener('click', close);
+        find(body, '[data-close]', HTMLElement).addEventListener('click', close);
       } catch (ex) {
         busy = false;
         if (ex instanceof WrongPasswordError) { renderUnlockReview(plan, 'Mot de passe incorrect. Rien n’a été signé.'); return; }
-        renderUnlockReview(plan, ex?.message || String(ex));
+        renderUnlockReview(plan, errorMessage(ex));
       }
     });
   }
@@ -387,20 +441,20 @@ export function createTimeLockUI(root, { connection, getContext, onChanged }) {
       el.hidden = false;
       renderCreate();
     },
-    openDetail(lock) {
+    openDetail(lock: StoredLock) {
       if (!el.hidden) return;
       el.hidden = false;
       renderDetail(lock);
     },
   };
 
-  async function safeNetworkTime() {
-    try { return await networkTime(connection.rpc); } catch { return Date.now(); }
+  async function safeNetworkTime(): Promise<number> {
+    try { return await networkTime(rpcFor(connection, 'getBlockDagInfo')); } catch { return Date.now(); }
   }
 }
 
 /** Ligne de temps : aujourd'hui → verrou → échéance. */
-function timelineSvg(label = 'échéance', open = false) {
+function timelineSvg(label = 'échéance', open = false): string {
   return `
     <div class="tl-line ${open ? 'open' : ''}" aria-hidden="true">
       <span class="tl-dot">Aujourd’hui</span>
@@ -410,20 +464,21 @@ function timelineSvg(label = 'échéance', open = false) {
 }
 
 // Sauvegarde préparée dès l'affichage (recompilation vérifiée + ABI), prête au moment du clic.
-const prepared = new Map();
-function prepareBackup(lock, networkId) {
+const prepared = new Map<string, Promise<string>>();
+function prepareBackup(lock: TimeLockRef, networkId: string): Promise<string> {
   const key = `${networkId}|${lock.address}`;
-  if (!prepared.has(key)) {
-    const p = backupJson(lock, networkId);
+  let p = prepared.get(key);
+  if (!p) {
+    p = backupJson(lock, networkId);
     p.catch(() => prepared.delete(key));
     prepared.set(key, p);
   }
-  return prepared.get(key);
+  return p;
 }
 
-async function download(lock, networkId) {
-  let text;
-  try { text = await prepareBackup(lock, networkId); } catch (err) { alert(`Sauvegarde impossible : ${err?.message || err}`); return; }
+async function download(lock: TimeLockRef, networkId: string): Promise<void> {
+  let text: string;
+  try { text = await prepareBackup(lock, networkId); } catch (err) { alert(`Sauvegarde impossible : ${errorMessage(err)}`); return; }
   const blob = new Blob([text], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -435,25 +490,25 @@ async function download(lock, networkId) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-const roundUp = (t) => Math.ceil(t / 60_000) * 60_000;
+const roundUp = (t: number): number => Math.ceil(t / 60_000) * 60_000;
 
-function toLocalInput(t) {
+function toLocalInput(t: number): string {
   const d = new Date(t);
-  const p = (n) => String(n).padStart(2, '0');
+  const p = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-function fromLocalInput(v) {
+function fromLocalInput(v: string): number | null {
   if (!v) return null;
   const t = new Date(v).getTime();
   return Number.isFinite(t) ? t : null;
 }
 
-export function longDate(t) {
+export function longDate(t: number): string {
   return new Date(t).toLocaleString('fr-FR', { dateStyle: 'long', timeStyle: 'short' });
 }
 
-export function relative(ms) {
+export function relative(ms: number): string {
   if (ms <= 0) return 'maintenant';
   const s = Math.round(ms / 1000);
   if (s < 60) return `dans ${s} s`;
@@ -468,7 +523,7 @@ export function relative(ms) {
   return `dans ${Math.round(d / 365)} ans`;
 }
 
-function shortAddr(a) {
+function shortAddr(a: string): string {
   const [p, b] = a.split(':');
   return `${p}:${b.slice(0, 8)}…${b.slice(-8)}`;
 }

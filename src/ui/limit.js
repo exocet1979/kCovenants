@@ -10,7 +10,7 @@ import {
 } from '../covenants/limit.ts';
 import { daaToMs } from '../covenants/vault.ts';
 import { saveLimit, removeLimit } from '../covenants/registry.ts';
-import { relative } from './timelock.js';
+import { relative } from './timelock.ts';
 import { durationText, shortAddr } from './vault.js';
 import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.ts';
 import { escapeHtml } from './status.ts';
