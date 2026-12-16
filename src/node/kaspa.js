@@ -1,7 +1,7 @@
 // Chargement unique du SDK WASM officiel (rusty-kaspa v2.1.0, vendored dans /vendor/kaspa).
 import init, * as kaspa from '../../vendor/kaspa/kaspa.js';
 import wasmUrl from '../../vendor/kaspa/kaspa_bg.wasm?url';
-import { assertWebAssembly } from './wasm-support.js';
+import { assertWebAssembly } from './wasm-support.ts';
 
 let ready = null;
 

@@ -9,26 +9,26 @@
 // Plus petit module WASM valide : en-tête « \0asm » + version 1.
 const EMPTY_MODULE = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
 
-function isAppleTouchDevice() {
+function isAppleTouchDevice(): boolean {
   const ua = navigator.userAgent || '';
   // Les iPad récents s'annoncent comme un Mac : on les reconnaît à l'écran tactile.
   return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
 }
 
-function isApple() {
+function isApple(): boolean {
   return isAppleTouchDevice() || /Macintosh/.test(navigator.userAgent || '');
 }
 
 /**
  * Renvoie null si WebAssembly est utilisable, sinon un message expliquant le problème et la marche à suivre.
  */
-export function webAssemblyProblem() {
+export function webAssemblyProblem(): string | null {
   // Pas de cache : le test est instantané, et l'utilisateur peut changer le réglage puis réessayer.
   return detect();
 }
 
-function detect() {
-  let reason;
+function detect(): string | null {
+  let reason: 'missing' | 'blocked';
   if (typeof WebAssembly !== 'object' || WebAssembly === null || typeof WebAssembly.Module !== 'function') {
     reason = 'missing';
   } else {
@@ -60,10 +60,10 @@ function detect() {
 }
 
 /** Lève une erreur explicite si WebAssembly est indisponible. */
-export function assertWebAssembly() {
+export function assertWebAssembly(): void {
   const problem = webAssemblyProblem();
   if (problem) {
-    const err = new Error(problem);
+    const err: Error & { code?: string } = new Error(problem);
     err.code = 'WASM_UNAVAILABLE';
     throw err;
   }

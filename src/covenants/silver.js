@@ -1,7 +1,7 @@
 // Chargement unique du compilateur Silverscript officiel compilé en WASM (voir tools/silverscript-wasm).
 import init, * as silver from '../../vendor/silverscript/silverscript.js';
 import wasmUrl from '../../vendor/silverscript/silverscript_bg.wasm?url';
-import { assertWebAssembly } from '../node/wasm-support.js';
+import { assertWebAssembly } from '../node/wasm-support.ts';
 
 let ready = null;
 
