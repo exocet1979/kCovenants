@@ -21,7 +21,7 @@
 import source from './vault.sil?raw';
 import sourceCid from './vault.cid.sil?raw';
 import { versionOf, LATEST_VERSION, CID_VERSION, covenantTx, estimateCovenantFee, continuationOf } from './kip20.js';
-import { loadKaspa } from '../node/kaspa.js';
+import { loadKaspa } from '../node/kaspa.ts';
 import { compileProgram, entrySigScript, placeholderSigScript, programAbi, checkImportedAbi, sourceVersion, COMPILER } from './program.js';
 import { continuationProgram, bytesToHex as hex } from './kcc1.ts';
 import { CONTRACT_SPECS } from './specs.ts';

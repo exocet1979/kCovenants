@@ -13,7 +13,7 @@
 import source from './whitelist.sil?raw';
 import sourceCid from './whitelist.cid.sil?raw';
 import { versionOf, LATEST_VERSION, CID_VERSION, covenantTx, estimateCovenantFee, continuationOf } from './kip20.js';
-import { loadKaspa } from '../node/kaspa.js';
+import { loadKaspa } from '../node/kaspa.ts';
 import { compileProgram, entrySigScript, placeholderSigScript, programAbi, checkImportedAbi, sourceVersion } from './program.js';
 import { CONTRACT_SPECS } from './specs.ts';
 import { withKeys } from '../wallet/wallet.js';

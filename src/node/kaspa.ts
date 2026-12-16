@@ -3,10 +3,13 @@ import init, * as kaspa from '../../vendor/kaspa/kaspa.js';
 import wasmUrl from '../../vendor/kaspa/kaspa_bg.wasm?url';
 import { assertWebAssembly } from './wasm-support.ts';
 
-let ready = null;
+/** Espace de noms du SDK Kaspa (types de vendor/kaspa/kaspa.d.ts). */
+export type Kaspa = typeof kaspa;
+
+let ready: Promise<Kaspa> | null = null;
 
 /** Initialise le module WASM une seule fois et renvoie l'espace de noms du SDK. */
-export function loadKaspa() {
+export function loadKaspa(): Promise<Kaspa> {
   if (!ready) {
     // WebAssembly indisponible (Mode Isolement d'Apple, navigateur ancien…) : message explicite au lieu
     // d'une erreur obscure. On ne mémorise pas l'échec, pour réessayer après un changement de réglage.
@@ -39,28 +42,52 @@ const RAF_POLYFILL = `
             }
         `.replace(/\s+/g, '');
 
-function rafPolyfill() {
+/** Objet global vu par le polyfill (fenêtre, worker ou Node). */
+interface RafHost {
+  requestAnimationFrame?: unknown;
+  setImmediate?: unknown;
+}
+
+/** Fonction appelable avec un receveur et des arguments quelconques. */
+const isCallable = (f: unknown): f is (this: unknown, ...args: unknown[]) => unknown => typeof f === 'function';
+
+function rafPolyfill(this: RafHost | undefined): void {
   // `this` = objet global lorsque la fonction est appelée sans receveur (mode non strict de new Function).
-  const g = this ?? globalThis;
+  const g: RafHost = this ?? globalThis;
   if (!g.requestAnimationFrame) {
-    if (g.setImmediate) g.requestAnimationFrame = (cb) => g.setImmediate(cb);
-    else g.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+    if (g.setImmediate) {
+      g.requestAnimationFrame = (cb: TimerHandler): unknown => {
+        // Comme `g.setImmediate(cb)` : lu au moment de l'appel, TypeError s'il n'est plus une fonction.
+        const setImmediateFn = g.setImmediate;
+        if (!isCallable(setImmediateFn)) throw new TypeError('g.setImmediate is not a function');
+        return setImmediateFn.call(g, cb);
+      };
+    } else {
+      g.requestAnimationFrame = (cb: TimerHandler): number => setTimeout(cb, 0);
+    }
   }
 }
 
+/** Résultat de Reflect.construct : toujours un objet. */
+function constructed(v: unknown): object {
+  if ((typeof v === 'object' && v !== null) || typeof v === 'function') return v;
+  throw new TypeError('Reflect.construct : objet attendu.');
+}
+
 let shimInstalled = false;
-function installCspSafeFunctionShim() {
+function installCspSafeFunctionShim(): void {
   if (shimInstalled) return;
   shimInstalled = true;
   const NativeFunction = globalThis.Function;
   globalThis.Function = new Proxy(NativeFunction, {
-    construct(target, args, newTarget) {
-      if (args.length === 1 && typeof args[0] === 'string' && args[0].replace(/\s+/g, '') === RAF_POLYFILL) {
-        return function () { return rafPolyfill.call(this === undefined ? globalThis : this); };
+    construct(target: FunctionConstructor, args: unknown[], newTarget: Function): object {
+      const [source] = args;
+      if (args.length === 1 && typeof source === 'string' && source.replace(/\s+/g, '') === RAF_POLYFILL) {
+        return function (this: RafHost | undefined): void { return rafPolyfill.call(this === undefined ? globalThis : this); };
       }
-      return Reflect.construct(target, args, newTarget);
+      return constructed(Reflect.construct(target, args, newTarget));
     },
-    apply(target, thisArg, args) {
+    apply(target: FunctionConstructor, thisArg: unknown, args: unknown[]): unknown {
       return Reflect.apply(target, thisArg, args);
     },
   });

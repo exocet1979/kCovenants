@@ -8,7 +8,7 @@
 //   - la clé publique étendue du compte (kpub) : publique, sert à dériver les adresses sans mot de passe.
 // Jamais stocké, affiché hors de l'étape de sauvegarde, ni journalisé : phrase en clair, seed, xprv, clés privées.
 
-import { loadKaspa } from '../node/kaspa.js';
+import { loadKaspa } from '../node/kaspa.ts';
 import { encryptSecret, decryptSecret } from './vault-crypto.js';
 
 const LEGACY_KEY = 'kc.wallet.v1'; // un seul wallet (versions précédentes) : migré automatiquement

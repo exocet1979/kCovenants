@@ -6,7 +6,7 @@
 //   3. le `networkId` annoncé par le nœud correspond au réseau choisi.
 // Le nœud doit aussi être synchronisé pour être utilisable ; sinon l'état est « connecté, non synchronisé ».
 
-import { loadKaspa } from './kaspa.js';
+import { loadKaspa } from './kaspa.ts';
 
 export const NETWORKS = [
   { id: 'testnet-10', label: 'Testnet 10', defaultPort: 17210 },

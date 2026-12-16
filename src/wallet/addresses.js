@@ -9,7 +9,7 @@
 // Les adresses suivies vont de 0 au maximum de ces index. La découverte respecte une limite d'écart
 // (GAP_LIMIT adresses consécutives inutilisées), comme les autres wallets HD.
 
-import { loadKaspa } from '../node/kaspa.js';
+import { loadKaspa } from '../node/kaspa.ts';
 import { fetchActive } from '../history/indexer.js';
 
 export const GAP_LIMIT = 20;

@@ -16,7 +16,7 @@
 import source from './timelock.sil?raw';
 import sourceCid from './timelock.cid.sil?raw';
 import { versionOf, LATEST_VERSION, CID_VERSION, covenantTx, estimateCovenantFee } from './kip20.js';
-import { loadKaspa } from '../node/kaspa.js';
+import { loadKaspa } from '../node/kaspa.ts';
 import { compileProgram, entrySigScript, placeholderSigScript as placeholderFor, programAbi, COMPILER } from './program.js';
 import { CONTRACT_SPECS } from './specs.ts';
 import { withKeys } from '../wallet/wallet.js';

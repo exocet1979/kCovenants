@@ -9,7 +9,7 @@
 // Si quelque chose a changé entre les deux (solde, frais plus élevés), l'envoi est annulé et
 // l'utilisateur doit revoir le récapitulatif.
 
-import { loadKaspa } from '../node/kaspa.js';
+import { loadKaspa } from '../node/kaspa.ts';
 import { withKeys } from './wallet.js';
 import { SOMPI_PER_KAS } from './balance.js';
 import { buildGenesis } from '../covenants/kip20.js';

@@ -16,7 +16,7 @@
 //   - masse de calcul : 100 g par unité de budget ; les frais sont calculés sur la masse de calcul exacte
 //     (computeMass ci-dessous), comme le fait le nœud.
 
-import { loadKaspa } from '../node/kaspa.js';
+import { loadKaspa } from '../node/kaspa.ts';
 
 /** Version de contrat qui vérifie la lignée Covenant ID (sources *.cid.sil). La version 1 n'en a pas. */
 export const CID_VERSION = 2;
