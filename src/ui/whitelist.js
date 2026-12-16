@@ -1,7 +1,7 @@
 // Interface de la liste blanche : création (1 à 3 destinations, clé de récupération → récapitulatif + mot de passe),
 // fiche (solde, destinations), paiement vers une destination autorisée, récupération (wallet de récupération)
 // et import d'une sauvegarde.
-import { prepareSend, executeSend, getFeeTiers, parseKasAmount, validateRecipient, SendError } from '../wallet/send.js';
+import { prepareSend, executeSend, getFeeTiers, parseKasAmount, validateRecipient, SendError } from '../wallet/send.ts';
 import { WrongPasswordError } from '../wallet/vault-crypto.ts';
 import { formatKas, unitFor } from '../wallet/balance.ts';
 import {

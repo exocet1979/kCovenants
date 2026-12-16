@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {
   SendError, addressPrefixFor, parseKasAmount, validateRecipient, validFeeRate, getFeeTiers, MAX_FEE_RATE,
   prepareSend, executeSend,
-} from '../src/wallet/send.js';
+} from '../src/wallet/send.ts';
 import { NETWORK, GOLDEN, FOREIGN, FOREIGN_MAINNET, TEST_PASSWORD, resetStorage } from './helpers/fixtures.ts';
 import { setupWallet, utxo } from './helpers/wallet-env.ts';
 

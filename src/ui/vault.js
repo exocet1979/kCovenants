@@ -1,7 +1,7 @@
 // Interface du vault avec clé de récupération :
 // création (paramètres → récapitulatif + mot de passe → résultat), fiche (état, sauvegarde),
 // opérations (lancer un retrait, finaliser, récupérer) et import d'une sauvegarde (wallet de récupération).
-import { prepareSend, executeSend, getFeeTiers, parseKasAmount, SendError } from '../wallet/send.js';
+import { prepareSend, executeSend, getFeeTiers, parseKasAmount, SendError } from '../wallet/send.ts';
 import { WrongPasswordError } from '../wallet/vault-crypto.ts';
 import { formatKas, unitFor } from '../wallet/balance.ts';
 import {

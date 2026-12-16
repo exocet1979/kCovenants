@@ -20,7 +20,7 @@ import { loadKaspa } from '../node/kaspa.ts';
 import { compileProgram, entrySigScript, placeholderSigScript as placeholderFor, programAbi, COMPILER } from './program.js';
 import { CONTRACT_SPECS } from './specs.ts';
 import { withKeys } from '../wallet/wallet.ts';
-import { SendError } from '../wallet/send.js';
+import { SendError } from '../wallet/send.ts';
 
 export const TIMELOCK_SOURCES = Object.freeze({ 1: source, 2: sourceCid });
 export const TIMELOCK_SOURCE = TIMELOCK_SOURCES[LATEST_VERSION];

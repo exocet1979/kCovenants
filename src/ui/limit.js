@@ -1,7 +1,7 @@
 // Interface de la limite de dépense : création (plafond, période, clé de récupération → récapitulatif + mot de passe),
 // fiche (disponible sur la période, prochaine période), retrait plafonné vers n'importe quelle adresse,
 // récupération (wallet de récupération) et import d'une sauvegarde.
-import { prepareSend, executeSend, getFeeTiers, parseKasAmount, validateRecipient, SendError } from '../wallet/send.js';
+import { prepareSend, executeSend, getFeeTiers, parseKasAmount, validateRecipient, SendError } from '../wallet/send.ts';
 import { WrongPasswordError } from '../wallet/vault-crypto.ts';
 import { formatKas, unitFor } from '../wallet/balance.ts';
 import {

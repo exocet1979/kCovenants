@@ -1,6 +1,6 @@
 // Interface du time-lock : création (paramètres → récapitulatif + mot de passe → résultat)
 // et fiche d'un time-lock (état, sauvegarde, déblocage).
-import { prepareSend, executeSend, getFeeTiers, parseKasAmount, SendError } from '../wallet/send.js';
+import { prepareSend, executeSend, getFeeTiers, parseKasAmount, SendError } from '../wallet/send.ts';
 import { WrongPasswordError } from '../wallet/vault-crypto.ts';
 import { formatKas, unitFor } from '../wallet/balance.ts';
 import {

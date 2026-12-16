@@ -7,7 +7,7 @@ import {
   compileProgram, entrySigScript, placeholderSigScript, programAbi, sourceVersion, checkImportedAbi, programOf, COMPILER, SIG_LEN,
 } from '../src/covenants/program.js';
 import { CONTRACT_SPECS } from '../src/covenants/specs.ts';
-import { SendError } from '../src/wallet/send.js';
+import { SendError } from '../src/wallet/send.ts';
 import { NETWORK } from './helpers/fixtures.ts';
 
 const src = (f: string) => readFileSync(new URL(`../src/covenants/${f}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');

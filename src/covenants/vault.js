@@ -26,7 +26,7 @@ import { compileProgram, entrySigScript, placeholderSigScript, programAbi, check
 import { continuationProgram, bytesToHex as hex } from './kcc1.ts';
 import { CONTRACT_SPECS } from './specs.ts';
 import { withKeys } from '../wallet/wallet.ts';
-import { SendError } from '../wallet/send.js';
+import { SendError } from '../wallet/send.ts';
 import { ownerPubkeyHex, OWNER } from './timelock.js';
 
 // Fins de ligne normalisées : le source est identique quel que soit le poste de build (Git convertit CRLF/LF).
