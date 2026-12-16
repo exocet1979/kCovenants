@@ -10,7 +10,7 @@
 // Toute anomalie lève une erreur et bloque l'opération.
 
 import { loadKaspa } from '../node/kaspa.ts';
-import { loadSilver } from './silver.js';
+import { loadSilver } from './silver.ts';
 import { verifyProgram, verifySigScript, bytesToHex } from './kcc1.ts';
 import { schemeOf, checkAuthorityValue } from './kcc2.ts';
 import { SendError } from '../wallet/send.js';
