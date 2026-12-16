@@ -371,7 +371,9 @@ a.btn { display: flex; text-align: center; }
   border: 1px solid var(--outline-variant); border-radius: var(--r-md); padding: 14px 16px; outline: none;
   transition: border-color var(--d-fast) linear, box-shadow var(--d-med) var(--ease-out), background-color var(--d-fast) linear;
 }
-.field textarea { font: 14px/1.45 var(--font-mono); resize: none; word-break: break-all; }
+/* 16 px minimum dans les champs : en dessous, Safari (iOS) zoome la page à chaque champ touché. */
+.field input:is([type="text"], [type="password"], [type="email"], [type="number"], [type="search"], :not([type])), .field select { font-size: 16px; }
+.field textarea { font: 16px/1.45 var(--font-mono); resize: none; word-break: break-all; }
 .field input:focus, .field select:focus, .field textarea:focus, .amount-row input:focus, .seed-inputs input:focus {
   border-color: var(--primary); background: var(--surface); box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary) 16%, transparent);
 }

@@ -84,7 +84,7 @@ export function createSendScreen(root: HTMLElement, { connection, onSent }: {
         <div class="avail">Disponible : <strong>${formatKas(cur().balance)} ${unit()}</strong></div>
         <label class="field">
           <span>Adresse du destinataire</span>
-          <textarea name="to" rows="2" spellcheck="false" autocapitalize="off" placeholder="${unit() === 'TKAS' ? 'kaspatest:' : 'kaspa:'}…">${escapeHtml(f.to)}</textarea>
+          <textarea name="to" rows="3" spellcheck="false" autocapitalize="off" placeholder="${unit() === 'TKAS' ? 'kaspatest:' : 'kaspa:'}…">${escapeHtml(f.to)}</textarea>
           <small class="field-error" data-err-to hidden></small>
         </label>
         <label class="field">
