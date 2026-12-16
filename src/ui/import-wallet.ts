@@ -139,6 +139,10 @@ export function createImportFlow(root: HTMLElement, { connection, getNetworkId, 
     toggle.addEventListener('click', () => {
       const masked = grid.classList.toggle('masked');
       toggle.textContent = masked ? 'Afficher les mots' : 'Masquer les mots';
+      // Safari (iOS) ne redessine pas le texte déjà affiché quand -webkit-text-security change :
+      // il restait un mélange de points et de la dernière lettre. Les cases sont recréées avec
+      // leurs valeurs pour être dessinées à neuf dans le bon mode.
+      build(inputs().map((i) => i.value));
     });
     find(body, '[data-clear]', HTMLElement).addEventListener('click', () => { inputs().forEach((i) => { i.value = ''; }); inputs()[0].focus(); });
 

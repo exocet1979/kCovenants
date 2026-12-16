@@ -653,10 +653,13 @@ label.checks.single { margin-top: 12px; }
 }
 .seed-cover svg { width: 36px; height: 36px; color: var(--primary); }
 .seed-box[data-hidden="false"] .seed-cover { display: none; }
-.seed-inputs { list-style: none; margin: 8px 0 12px; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; counter-reset: w; }
+/* Colonnes d'au moins 116 px : le plus long mot BIP39 (8 lettres, ~77 px en 16 px) tient en entier.
+   Deux colonnes sur téléphone, trois ou plus dès que la largeur le permet. */
+.seed-inputs { list-style: none; margin: 8px 0 12px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); gap: 8px; counter-reset: w; }
 .seed-inputs li { counter-increment: w; position: relative; }
 .seed-inputs li::before { content: counter(w); position: absolute; left: 9px; top: 50%; transform: translateY(-50%); color: var(--on-surface-variant); font-size: 11px; pointer-events: none; z-index: 1; }
-.seed-inputs input { min-height: 44px; padding: 8px 6px 8px 26px; font-size: 14px; border-radius: var(--r-sm); }
+/* 16 px minimum : en dessous, Safari (iOS) zoome la page à chaque case touchée et tout change de taille. */
+.seed-inputs input { min-height: 44px; padding: 8px 6px 8px 26px; font-size: 16px; border-radius: var(--r-sm); }
 .seed-inputs.masked input { -webkit-text-security: disc; text-security: disc; }
 .scan { margin-top: 12px; }
 .scan .summary { margin-bottom: 10px; }
