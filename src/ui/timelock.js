@@ -8,7 +8,7 @@ import {
 } from '../covenants/timelock.js';
 import { saveLock, removeLock } from '../covenants/registry.js';
 import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.js';
-import { escapeHtml } from './status.js';
+import { escapeHtml } from './status.ts';
 
 const PRESETS = [
   { id: '10m', label: '10 min', ms: 10 * 60_000, hint: 'pour tester' },

@@ -11,7 +11,7 @@ import {
 import { saveVault, removeVault } from '../covenants/registry.js';
 import { longDate, relative } from './timelock.js';
 import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.js';
-import { escapeHtml } from './status.js';
+import { escapeHtml } from './status.ts';
 import { backupActionsHtml, bindBackupActions } from './backup-file.js';
 
 const DELAYS = [

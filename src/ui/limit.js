@@ -13,7 +13,7 @@ import { saveLimit, removeLimit } from '../covenants/registry.js';
 import { relative } from './timelock.js';
 import { durationText, shortAddr } from './vault.js';
 import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.js';
-import { escapeHtml } from './status.js';
+import { escapeHtml } from './status.ts';
 import { backupActionsHtml, bindBackupActions } from './backup-file.js';
 
 const PERIODS = [

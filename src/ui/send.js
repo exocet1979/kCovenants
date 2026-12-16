@@ -2,7 +2,7 @@
 import { prepareSend, executeSend, getFeeTiers, SendError } from '../wallet/send.js';
 import { WrongPasswordError } from '../wallet/vault-crypto.ts';
 import { formatKas, unitFor } from '../wallet/balance.js';
-import { escapeHtml } from './status.js';
+import { escapeHtml } from './status.ts';
 
 export function createSendScreen(root, { connection, onSent }) {
   const el = document.createElement('div');

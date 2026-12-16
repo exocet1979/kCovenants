@@ -1,6 +1,6 @@
 // Page « Réglages » (onglet de la barre de navigation) : wallet actif, nœud, apparence,
 // historique via indexeur et suppression du wallet de l'appareil.
-import { escapeHtml } from './status.js';
+import { escapeHtml } from './status.ts';
 import { getThemePref, setThemePref } from './theme.js';
 
 const ICO = {

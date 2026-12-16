@@ -12,7 +12,7 @@ import { saveDeadman, removeDeadman } from '../covenants/registry.js';
 import { relative } from './timelock.js';
 import { shortAddr } from './vault.js';
 import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.js';
-import { escapeHtml } from './status.js';
+import { escapeHtml } from './status.ts';
 import { backupActionsHtml, bindBackupActions } from './backup-file.js';
 
 const DAY = 86_400_000;

@@ -1,7 +1,7 @@
 // Liste des transactions (carte de l'accueil) + fiche détaillée.
 import { formatKas, unitFor } from '../wallet/balance.js';
 import { explorerTxUrl, indexerHost } from '../history/indexer.js';
-import { escapeHtml } from './status.js';
+import { escapeHtml } from './status.ts';
 
 const ICON = {
   in: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 7 7 17M15 17H7V9"/></svg>',

@@ -11,7 +11,7 @@ import {
 import { saveWhitelist, removeWhitelist } from '../covenants/registry.js';
 import { shortAddr } from './vault.js';
 import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.js';
-import { escapeHtml } from './status.js';
+import { escapeHtml } from './status.ts';
 import { backupActionsHtml, bindBackupActions } from './backup-file.js';
 
 const BACK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>';

@@ -1,5 +1,5 @@
 // Écran « Recevoir » : affiche l'adresse de réception (publique) courante et permet d'en générer une nouvelle.
-import { escapeHtml } from './status.js';
+import { escapeHtml } from './status.ts';
 
 export function createReceiveScreen(root, { onNewAddress }) {
   const el = document.createElement('div');

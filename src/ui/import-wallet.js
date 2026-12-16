@@ -6,7 +6,7 @@
 import { previewImport, createWallet, deleteWallet, normalizePhrase, DERIVATION_PATH } from '../wallet/wallet.js';
 import { formatKas, unitFor } from '../wallet/balance.js';
 import { renderPasswordStep } from './password-step.js';
-import { escapeHtml } from './status.js';
+import { escapeHtml } from './status.ts';
 
 export function createImportFlow(root, { connection, getNetworkId, onImported }) {
   const el = document.createElement('div');
