@@ -13,10 +13,71 @@ import { shortAddr } from './vault.ts';
 import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.ts';
 import { escapeHtml } from './status.ts';
 import { backupActionsHtml, bindBackupActions } from './backup-file.ts';
+import { el as find, all as findAll, control } from './dom.ts';
+import { bookOf, rpcFor, walletOf } from './context.ts';
+import type { CovenantContext } from './context.ts';
+import type { PreparedSend, SendConnection, SendResult } from '../wallet/send.ts';
+import type { WhitelistParams, WhitelistPlan, WhitelistRef, WhitelistState } from '../covenants/whitelist.ts';
+import type { VaultRole } from '../covenants/vault.ts';
+import type { CompiledProgram } from '../covenants/program.ts';
+import { errorMessage, prop } from '../util/json.ts';
+
+/** Fiche d'une liste blanche dans le registre local (données publiques uniquement). */
+export interface StoredWhitelist extends WhitelistRef {
+  readonly kind?: string;
+  /** Rôle du wallet qui a enregistré la fiche. */
+  readonly role?: VaultRole | null;
+  readonly recoveryAddress?: string;
+  /** Montant déposé à la création (sompi, en texte). */
+  readonly amount?: string;
+  readonly createdAt?: number;
+  readonly imported?: boolean;
+  readonly status?: string;
+  readonly fundTxId?: string;
+  readonly covenantId?: string;
+  readonly lastTxId?: string;
+  readonly lastOp?: WhitelistPlan['op'];
+}
+
+/** Événement transmis à l'app : dépôt (sent + plan PreparedSend), opération (whitelistOp + txid + plan) ou import ({}). */
+export interface WhitelistChange {
+  sent?: SendResult;
+  plan?: PreparedSend | WhitelistPlan<StoredWhitelist>;
+  whitelistOp?: WhitelistPlan['op'];
+  txid?: string;
+}
+
+export interface WhitelistUI {
+  openCreate(): void;
+  openDetail(wl: StoredWhitelist): void;
+}
+
+/** Champs ajoutés par l'écran à la fiche d'une liste blanche créée ici. */
+interface StoredWhitelistExtra { role: VaultRole; recoveryAddress: string; amount: string }
+
+/** Destination saisie (adresse vide : case non remplie). */
+interface DestDraft { address: string; label: string }
+
+/** Saisie en cours du formulaire de création. */
+interface WhitelistDraft { amount: string; recovery: string; dests: DestDraft[] }
+
+/** Création vérifiée, présentée pour confirmation. */
+interface CreateReview { plan: PreparedSend; params: WhitelistParams; built: CompiledProgram }
+
+/** `form.<name>.value` d'un groupe de boutons radio (un seul bouton : l'élément lui-même). */
+function radioValue(form: HTMLFormElement, name: string): string {
+  const field = form.elements.namedItem(name);
+  if (field instanceof RadioNodeList || field instanceof HTMLInputElement) return field.value;
+  throw new TypeError("Cannot read properties of null (reading 'value')");
+}
 
 const BACK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>';
 
-export function createWhitelistUI(root, { connection, getContext, onChanged }) {
+export function createWhitelistUI(root: HTMLElement, { connection, getContext, onChanged }: {
+  connection: SendConnection;
+  getContext: () => CovenantContext;
+  onChanged?: (change: WhitelistChange) => void;
+}): WhitelistUI {
   const el = document.createElement('div');
   el.className = 'sheet';
   el.hidden = true;
@@ -32,10 +93,10 @@ export function createWhitelistUI(root, { connection, getContext, onChanged }) {
       <div class="step-body" data-body></div>
     </div>`;
   root.appendChild(el);
-  const body = el.querySelector('[data-body]');
-  const title = el.querySelector('[data-title]');
+  const body = find(el, '[data-body]', HTMLElement);
+  const title = find(el, '[data-title]', HTMLElement);
   let busy = false;
-  let back = null;
+  let back: (() => void) | null = null;
 
   const ctx = () => getContext(); // { wallet, book, networkId, address, balance }
   const unit = () => unitFor(ctx().networkId);
@@ -44,24 +105,26 @@ export function createWhitelistUI(root, { connection, getContext, onChanged }) {
     el.hidden = true;
     body.innerHTML = '';
   };
-  el.querySelector('[data-back]').addEventListener('click', () => { if (!busy) (back ?? close)(); });
+  find(el, '[data-back]', HTMLElement).addEventListener('click', () => { if (!busy) (back ?? close)(); });
   el.addEventListener('click', (e) => { if (e.target === el) close(); });
-  const show = (t, html, onBack = null) => {
+  const show = (t: string, html: string, onBack: (() => void) | null = null): void => {
     title.textContent = t;
     body.innerHTML = html;
     back = onBack;
   };
-  const fail = (sel, msg) => { const x = body.querySelector(sel); if (x) { x.hidden = false; x.textContent = msg; } };
-  const feeRate = async () => {
-    const tiers = await getFeeTiers(connection.rpc);
+  const fail = (sel: string, msg: string): void => { const x = body.querySelector(sel); if (x instanceof HTMLElement) { x.hidden = false; x.textContent = msg; } };
+  const feeRate = async (): Promise<number> => {
+    const tiers = await getFeeTiers(rpcFor(connection, 'getFeeEstimate'));
     return (tiers.find((t) => t.id === 'normal') ?? tiers[0]).feeRate;
   };
 
   // --- Création -------------------------------------------------------------------
-  let draft = null;
+  let draft: WhitelistDraft | null = null;
+  // Posé par le formulaire avant le récapitulatif.
+  const draftOf = (): WhitelistDraft => { if (!draft) throw new TypeError("Cannot read properties of null (reading 'recovery')"); return draft; };
 
-  function renderCreate() {
-    const d = draft ?? { amount: '', recovery: '', dests: [{ address: '', label: '' }, { address: '', label: '' }, { address: '', label: '' }] };
+  function renderCreate(): void {
+    const d: WhitelistDraft = draft ?? { amount: '', recovery: '', dests: [{ address: '', label: '' }, { address: '', label: '' }, { address: '', label: '' }] };
     const prefix = ctx().networkId.startsWith('testnet') ? 'kaspatest:' : 'kaspa:';
     show('Nouvelle liste blanche', `
       <section class="card prose tl-intro">
@@ -103,55 +166,59 @@ export function createWhitelistUI(root, { connection, getContext, onChanged }) {
         <p class="muted small">Ce wallet est la clé de récupération d’une liste blanche ?</p>
         <button type="button" class="btn btn-ghost btn-sm" data-import>Importer une sauvegarde de liste blanche</button>
       </section>`);
-    const fm = body.querySelector('[data-form]');
-    body.querySelector('[data-import]').addEventListener('click', () => renderImport(renderCreate));
+    const fm = find(body, '[data-form]', HTMLFormElement);
+    const amountField = () => control(fm, 'amount', HTMLInputElement);
+    find(body, '[data-import]', HTMLElement).addEventListener('click', () => renderImport(renderCreate));
     fm.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (busy) return;
-      body.querySelectorAll('.field-error, [data-err]').forEach((x) => { x.hidden = true; });
-      const dests = d.dests.map((_, i) => ({ address: fm[`dest${i}`].value.trim(), label: fm[`label${i}`].value }));
-      draft = { amount: fm.amount.value, recovery: fm.recovery.value.trim(), dests };
-      let amount;
-      try { amount = parseKasAmount(fm.amount.value); } catch (ex) { fail('[data-err-amount]', ex.message); return; }
+      findAll(body, '.field-error, [data-err]', HTMLElement).forEach((x) => { x.hidden = true; });
+      const dests = d.dests.map((_, i) => ({ address: control(fm, `dest${i}`, HTMLInputElement).value.trim(), label: control(fm, `label${i}`, HTMLInputElement).value }));
+      const current: WhitelistDraft = { amount: amountField().value, recovery: control(fm, 'recovery', HTMLInputElement).value.trim(), dests };
+      draft = current;
+      let amount: bigint;
+      // parseKasAmount et validateRecipient ne lèvent que des SendError (message toujours présent).
+      try { amount = parseKasAmount(amountField().value); } catch (ex) { fail('[data-err-amount]', String(prop(ex, 'message'))); return; }
       if (amount < MIN_AMOUNT) { fail('[data-err-amount]', 'Placez au moins 0,2 KAS.'); return; }
       const c = ctx();
       const filled = dests.filter((x) => x.address);
       if (!filled.length) { fail('[data-err-dest]', 'Indiquez au moins une destination autorisée.'); return; }
       for (const x of filled) {
-        let a;
-        try { a = await validateRecipient(x.address, c.networkId); } catch (ex) { fail('[data-err-dest]', `${shortAddr(x.address)} : ${ex.message}`); return; }
-        if (c.book.lookup(a)) {
+        let a: string;
+        try { a = await validateRecipient(x.address, c.networkId); } catch (ex) { fail('[data-err-dest]', `${shortAddr(x.address)} : ${String(prop(ex, 'message'))}`); return; }
+        if (bookOf(c).lookup(a)) {
           fail('[data-err-dest]', 'Une destination appartient à CE wallet : un voleur de sa clé pourrait y envoyer les fonds puis les dépenser librement. Choisissez des adresses d’autres wallets.');
           return;
         }
       }
-      if (!draft.recovery) { fail('[data-err-recovery]', 'Indiquez l’adresse du wallet de récupération.'); return; }
-      if (c.book.lookup(draft.recovery)) {
+      if (!current.recovery) { fail('[data-err-recovery]', 'Indiquez l’adresse du wallet de récupération.'); return; }
+      if (bookOf(c).lookup(current.recovery)) {
         fail('[data-err-recovery]', 'Cette adresse appartient à CE wallet : une même phrase protégerait les deux clés. Utilisez un autre wallet.');
         return;
       }
-      const btn = fm.querySelector('button[type="submit"]');
+      const btn = find(fm, 'button[type="submit"]', HTMLButtonElement);
       busy = true; btn.disabled = true; btn.textContent = 'Compilation du contrat…';
       try {
-        const params = await newWhitelistParams(c.wallet, { recoveryAddress: draft.recovery, destinations: filled }, c.networkId);
+        const params = await newWhitelistParams(walletOf(c), { recoveryAddress: current.recovery, destinations: filled }, c.networkId);
         const built = await buildWhitelist(params, c.networkId);
         btn.textContent = 'Estimation…';
         const plan = await prepareSend({
-          connection, book: c.book, to: built.address, amount: fm.amount.value, max: false, feeRate: await feeRate(), networkId: c.networkId, genesis: true,
+          connection, book: bookOf(c), to: built.address, amount: amountField().value, max: false, feeRate: await feeRate(), networkId: c.networkId, genesis: true,
         });
         busy = false;
         renderCreateReview({ plan, params, built });
       } catch (ex) {
         busy = false; btn.disabled = false; btn.textContent = 'Vérifier la liste blanche';
         const code = ex instanceof SendError ? ex.code : null;
-        fail(code === 'amount' ? '[data-err-amount]' : code === 'dest' ? '[data-err-dest]' : code === 'recovery' ? '[data-err-recovery]' : '[data-err]', ex?.message || String(ex));
+        fail(code === 'amount' ? '[data-err-amount]' : code === 'dest' ? '[data-err-dest]' : code === 'recovery' ? '[data-err-recovery]' : '[data-err]', errorMessage(ex));
       }
     });
   }
 
-  function renderCreateReview({ plan, params, built }, message) {
+  function renderCreateReview({ plan, params, built }: CreateReview, message?: string): void {
     const u = unit();
-    const wl = whitelistRecord(params, built, { role: 'owner', recoveryAddress: draft.recovery, amount: String(plan.received) });
+    const draft = draftOf();
+    const wl = whitelistRecord(params, built, { role: 'owner', recoveryAddress: draft.recovery, amount: String(plan.received) } satisfies StoredWhitelistExtra);
     const feeTxt = `${formatKas(BigInt(params.maxFee))} ${u}`;
     show('Confirmer la liste blanche', `
       <section class="card review">
@@ -198,22 +265,26 @@ export function createWhitelistUI(root, { connection, getContext, onChanged }) {
         <div class="inline-error" data-err ${message ? '' : 'hidden'}>${message ? escapeHtml(message) : ''}</div>
         <button class="btn btn-primary btn-block" type="submit" disabled>Signer et placer sous liste blanche</button>
       </form>`, () => renderCreate());
-    const fm = body.querySelector('[data-form]');
-    const btn = fm.querySelector('button[type="submit"]');
-    fm.ack.addEventListener('change', () => { btn.disabled = !fm.ack.checked; });
+    const fm = find(body, '[data-form]', HTMLFormElement);
+    const btn = find(fm, 'button[type="submit"]', HTMLButtonElement);
+    const ack = () => control(fm, 'ack', HTMLInputElement);
+    const pwField = () => control(fm, 'pw', HTMLInputElement);
+    ack().addEventListener('change', () => { btn.disabled = !ack().checked; });
     bindBackup(body, wl, plan.networkId);
     fm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (busy || !fm.ack.checked) return;
-      const pw = fm.pw.value;
-      fm.pw.value = '';
+      if (busy || !ack().checked) return;
+      const pw = pwField().value;
+      pwField().value = '';
       if (!pw) return;
       busy = true; btn.disabled = true; btn.textContent = 'Signature et diffusion…';
       const c = ctx();
-      saveWhitelist(c.address, c.networkId, { ...wl, status: 'pending' });
+      const pending: StoredWhitelist = { ...wl, status: 'pending' };
+      saveWhitelist(String(c.address), c.networkId, pending);
       try {
-        const res = await executeSend({ connection, book: c.book, plan, password: pw });
-        saveWhitelist(c.address, c.networkId, { ...wl, status: 'funded', fundTxId: res.finalTxId, covenantId: res.covenantId ?? undefined });
+        const res = await executeSend({ connection, book: bookOf(c), plan, password: pw });
+        const funded: StoredWhitelist = { ...wl, status: 'funded', fundTxId: res.finalTxId, covenantId: res.covenantId ?? undefined };
+        saveWhitelist(String(c.address), c.networkId, funded);
         busy = false;
         onChanged?.({ sent: res, plan });
         show('Liste blanche créée', `
@@ -227,24 +298,24 @@ export function createWhitelistUI(root, { connection, getContext, onChanged }) {
             <button class="btn btn-primary btn-block" data-close>Terminé</button>
           </section>`, close);
         bindBackup(body, wl, c.networkId);
-        body.querySelector('[data-close]').addEventListener('click', close);
+        find(body, '[data-close]', HTMLElement).addEventListener('click', close);
       } catch (ex) {
         busy = false;
-        if (!(ex?.txids?.length)) removeWhitelist(c.address, c.networkId, wl.address);
+        if (!(prop(prop(ex, 'txids'), 'length'))) removeWhitelist(String(c.address), c.networkId, wl.address);
         if (ex instanceof WrongPasswordError) {
           btn.disabled = false; btn.textContent = 'Signer et placer sous liste blanche';
           fail('[data-err]', 'Mot de passe incorrect. Rien n’a été signé.');
-          fm.pw.focus();
+          pwField().focus();
           return;
         }
         if (ex instanceof SendError && ex.code === 'changed') { renderCreate(); return; }
-        renderCreateReview({ plan, params, built }, ex?.message || String(ex));
+        renderCreateReview({ plan, params, built }, errorMessage(ex));
       }
     });
   }
 
   // --- Import -----------------------------------------------------------------------
-  function renderImport(onBack = close, message) {
+  function renderImport(onBack: () => void = close, message?: string): void {
     show('Importer une liste blanche', `
       <section class="card prose">
         <p>Choisissez le fichier <span class="mono small">kcovenants-liste-blanche-….json</span> exporté à la création. L’app recompile
@@ -257,42 +328,45 @@ export function createWhitelistUI(root, { connection, getContext, onChanged }) {
         <div class="inline-error" data-err ${message ? '' : 'hidden'}>${message ? escapeHtml(message) : ''}</div>
         <button class="btn btn-primary btn-block" type="submit">Vérifier et importer</button>
       </form>`, onBack);
-    const fm = body.querySelector('[data-form]');
+    const fm = find(body, '[data-form]', HTMLFormElement);
     fm.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (busy) return;
-      const btn = fm.querySelector('button');
+      const btn = find(fm, 'button', HTMLButtonElement);
       busy = true; btn.disabled = true; btn.textContent = 'Vérification…';
       try {
-        const text = fm.file.files?.[0] ? await fm.file.files[0].text() : fm.text.value;
+        const files = control(fm, 'file', HTMLInputElement).files;
+        const file = files?.[0];
+        const text = file ? await file.text() : control(fm, 'text', HTMLTextAreaElement).value;
         if (!text.trim()) throw new SendError('Choisissez un fichier ou collez son contenu.');
         const c = ctx();
         const wl = await importBackup(text, c.networkId);
-        const role = await roleOf(c.wallet, wl);
+        const role = await roleOf(walletOf(c), wl);
         if (!role) throw new SendError('Ce wallet n’est ni le propriétaire ni la clé de récupération de cette liste blanche. Import refusé.');
-        saveWhitelist(c.address, c.networkId, { ...wl, role, status: 'funded' });
+        const saved: StoredWhitelist = { ...wl, role, status: 'funded' };
+        saveWhitelist(String(c.address), c.networkId, saved);
         busy = false;
         onChanged?.({});
         renderDetail({ ...wl, role });
       } catch (ex) {
         busy = false;
-        renderImport(onBack, ex?.message || String(ex));
+        renderImport(onBack, errorMessage(ex));
       }
     });
   }
 
   // --- Fiche ------------------------------------------------------------------------
-  async function renderDetail(wl) {
+  async function renderDetail(wl: StoredWhitelist): Promise<void> {
     show('Liste blanche', '<section class="card prose"><p class="muted">Lecture de la liste blanche…</p></section>', close);
     const c = ctx();
-    let st = null;
-    let role = null;
-    let error = null;
+    let st: WhitelistState | null = null;
+    let role: VaultRole | null = null;
+    let error: string | null = null;
     try {
-      role = await roleOf(c.wallet, wl);
+      role = await roleOf(walletOf(c), wl);
       if (!connection.isReady) throw new Error('Aucun nœud connecté.');
-      st = await whitelistState(connection.rpc, wl);
-    } catch (ex) { error = ex?.message || String(ex); }
+      st = await whitelistState(rpcFor(connection, 'getUtxosByAddresses'), wl);
+    } catch (ex) { error = errorMessage(ex); }
     const u = unit();
     const empty = st && st.total === 0n;
 
@@ -347,28 +421,33 @@ export function createWhitelistUI(root, { connection, getContext, onChanged }) {
       </section>
       ${actions}`, close);
     bindBackup(body, wl, c.networkId);
-    body.querySelector('[data-op="recover"]')?.addEventListener('click', (e) => startRecover(wl, e.target));
+    const recover = body.querySelector('[data-op="recover"]');
+    if (recover instanceof HTMLButtonElement) recover.addEventListener('click', () => startRecover(wl, recover));
     const pf = body.querySelector('[data-pform]');
-    if (pf) {
+    if (pf instanceof HTMLFormElement) {
       let all = false;
-      pf.querySelector('[data-allbtn]').addEventListener('click', () => {
+      // Le formulaire de paiement n'est affiché qu'avec un état lu (st).
+      const state = st;
+      const amountField = () => control(pf, 'amount', HTMLInputElement);
+      find(pf, '[data-allbtn]', HTMLElement).addEventListener('click', () => {
         all = true;
-        pf.amount.value = formatKas(st.payable).replace(/\s/g, '');
-        pf.amount.readOnly = true;
+        if (!state) throw new TypeError("Cannot read properties of null (reading 'payable')");
+        amountField().value = formatKas(state.payable).replace(/\s/g, '');
+        amountField().readOnly = true;
       });
-      pf.amount.addEventListener('focus', () => { if (all) { all = false; pf.amount.readOnly = false; pf.amount.select(); } });
+      amountField().addEventListener('focus', () => { if (all) { all = false; amountField().readOnly = false; amountField().select(); } });
       pf.addEventListener('submit', (e) => { e.preventDefault(); startPay(wl, pf, all); });
     }
   }
 
-  async function startPay(wl, pf, all) {
+  async function startPay(wl: StoredWhitelist, pf: HTMLFormElement, all: boolean): Promise<void> {
     if (busy) return;
-    pf.querySelectorAll('.field-error, [data-err]').forEach((x) => { x.hidden = true; });
+    findAll(pf, '.field-error, [data-err]', HTMLElement).forEach((x) => { x.hidden = true; });
     const c = ctx();
-    const btn = pf.querySelector('button[type="submit"]');
-    const dest = wl.allowed[Number(pf.dest.value)];
+    const btn = find(pf, 'button[type="submit"]', HTMLButtonElement);
+    const dest = wl.allowed[Number(radioValue(pf, 'dest'))];
     let amount = 0n;
-    if (!all) { try { amount = parseKasAmount(pf.amount.value); } catch (ex) { fail('[data-err-amount]', ex.message); return; } }
+    if (!all) { try { amount = parseKasAmount(control(pf, 'amount', HTMLInputElement).value); } catch (ex) { fail('[data-err-amount]', String(prop(ex, 'message'))); return; } }
     busy = true; btn.disabled = true; btn.textContent = 'Préparation…';
     try {
       const plan = await planPay({ connection, wl, networkId: c.networkId, feeRate: await feeRate(), amount, max: all, destination: dest.address });
@@ -376,29 +455,31 @@ export function createWhitelistUI(root, { connection, getContext, onChanged }) {
       renderOpReview(plan, 'owner');
     } catch (ex) {
       busy = false; btn.disabled = false; btn.textContent = 'Vérifier le paiement';
-      fail(ex instanceof SendError && ex.code === 'amount' ? '[data-err-amount]' : '[data-err]', ex?.message || String(ex));
+      fail(ex instanceof SendError && ex.code === 'amount' ? '[data-err-amount]' : '[data-err]', errorMessage(ex));
     }
   }
 
-  async function startRecover(wl, btn) {
+  async function startRecover(wl: StoredWhitelist, btn: HTMLButtonElement): Promise<void> {
     const c = ctx();
     btn.disabled = true; const label = btn.textContent; btn.textContent = 'Préparation…';
     try {
-      const plan = await planRecover({ connection, wl, networkId: c.networkId, feeRate: await feeRate(), destination: c.book.currentReceive.address });
+      const plan = await planRecover({ connection, wl, networkId: c.networkId, feeRate: await feeRate(), destination: bookOf(c).currentReceive.address });
       renderOpReview(plan, 'recovery');
     } catch (ex) {
       btn.disabled = false; btn.textContent = label;
       const box = document.createElement('div');
       box.className = 'inline-error';
-      box.textContent = ex?.message || String(ex);
+      box.textContent = errorMessage(ex);
       btn.after(box);
     }
   }
 
-  function renderOpReview(plan, role, message) {
+  function renderOpReview(plan: WhitelistPlan<StoredWhitelist>, role: VaultRole, message?: string): void {
     const u = unit();
     const c = ctx();
     const p = plan.op === 'pay';
+    // Seul un paiement peut replier un petit reste dans les frais.
+    const fold = plan.op === 'pay' ? plan.fold : undefined;
     const dest = p ? plan.wl.allowed.find((d) => d.address === plan.destination) : null;
     show(p ? 'Confirmer le paiement' : 'Récupérer les fonds', `
       <section class="card review">
@@ -407,14 +488,14 @@ export function createWhitelistUI(root, { connection, getContext, onChanged }) {
           <strong>${formatKas(plan.amount)} <em>${u}</em></strong>
         </div>
         <div class="field"><span class="muted">${p ? `Vers ${escapeHtml(dest?.label || 'la destination autorisée')}`
-          : `Vers votre adresse de réception n° ${c.book.currentReceive.index} (wallet de récupération)`}</span>
+          : `Vers votre adresse de réception n° ${bookOf(c).currentReceive.index} (wallet de récupération)`}</span>
           <div class="address mono small">${escapeHtml(plan.destination)}</div></div>
         <dl class="summary">
           <dt>Frais réseau</dt><dd>${formatKas(plan.fee)} ${u}</dd>
           ${p ? `<dt>Reste sous liste blanche</dt><dd>${formatKas(plan.change)} ${u}</dd>` : `<dt>Montant concerné</dt><dd>${formatKas(plan.total)} ${u}</dd>`}
           <dt>Contrat</dt><dd class="mono small">${escapeHtml(shortAddr(plan.wl.address))}</dd>
         </dl>
-        ${plan.fold ? '<p class="hint">Le petit reste (moins de 0,2 KAS) part en frais réseau.</p>' : ''}
+        ${fold ? '<p class="hint">Le petit reste (moins de 0,2 KAS) part en frais réseau.</p>' : ''}
         ${p ? '' : '<p class="hint">Tous les fonds de la liste blanche quittent le contrat vers ce wallet.</p>'}
         ${plan.skipped ? `<p class="inline-warn">${plan.skipped} dépôt(s) ne sont pas inclus dans cette transaction : relancez l’opération ensuite.</p>` : ''}
         <p class="hint">Signature avec la clé de votre adresse de réception n° 0 (${role === 'recovery' ? 'clé de récupération' : 'propriétaire'}).</p>
@@ -425,21 +506,23 @@ export function createWhitelistUI(root, { connection, getContext, onChanged }) {
         <div class="inline-error" data-err ${message ? '' : 'hidden'}>${message ? escapeHtml(message) : ''}</div>
         <button class="btn ${p ? 'btn-primary' : 'btn-danger'} btn-block" type="submit">${p ? 'Signer et payer' : 'Signer et récupérer'}</button>
       </form>`, () => renderDetail(plan.wl));
-    const fm = body.querySelector('[data-form]');
-    fm.pw.focus();
+    const fm = find(body, '[data-form]', HTMLFormElement);
+    const pwField = () => control(fm, 'pw', HTMLInputElement);
+    pwField().focus();
     fm.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (busy) return;
-      const pw = fm.pw.value;
-      fm.pw.value = '';
+      const pw = pwField().value;
+      pwField().value = '';
       if (!pw) return;
-      const btn = fm.querySelector('button');
+      const btn = find(fm, 'button', HTMLButtonElement);
       busy = true; btn.disabled = true; btn.textContent = 'Signature et diffusion…';
       const cc = ctx();
       try {
-        const res = await executeWithWallet({ connection, plan, wallet: cc.wallet, book: cc.book, password: pw, role });
+        const res = await executeWithWallet({ connection, plan, wallet: walletOf(cc), book: bookOf(cc), password: pw, role });
         busy = false;
-        saveWhitelist(cc.address, cc.networkId, { ...plan.wl, lastTxId: res.txid, lastOp: plan.op });
+        const updated: StoredWhitelist = { ...plan.wl, lastTxId: res.txid, lastOp: plan.op };
+        saveWhitelist(String(cc.address), cc.networkId, updated);
         onChanged?.({ whitelistOp: plan.op, txid: res.txid, plan });
         show('Opération envoyée', `
           <section class="card prose done">
@@ -449,12 +532,12 @@ export function createWhitelistUI(root, { connection, getContext, onChanged }) {
             <div class="field"><span class="muted">Transaction</span><div class="address mono small">${escapeHtml(res.txid)}</div></div>
             <button class="btn btn-primary btn-block" data-close>Terminé</button>
           </section>`, close);
-        body.querySelector('[data-close]').addEventListener('click', close);
+        find(body, '[data-close]', HTMLElement).addEventListener('click', close);
       } catch (ex) {
         busy = false;
         if (ex instanceof WrongPasswordError) { renderOpReview(plan, role, 'Mot de passe incorrect. Rien n’a été signé.'); return; }
         if (ex instanceof SendError && ex.code === 'changed') { renderDetail(plan.wl); return; }
-        renderOpReview(plan, role, ex?.message || String(ex));
+        renderOpReview(plan, role, errorMessage(ex));
       }
     });
   }
@@ -466,7 +549,7 @@ export function createWhitelistUI(root, { connection, getContext, onChanged }) {
       el.hidden = false;
       renderCreate();
     },
-    openDetail(wl) {
+    openDetail(wl: StoredWhitelist) {
       if (!el.hidden) return;
       el.hidden = false;
       renderDetail(wl);
@@ -474,7 +557,7 @@ export function createWhitelistUI(root, { connection, getContext, onChanged }) {
   };
 }
 
-function flowHtml() {
+function flowHtml(): string {
   return `
     <div class="vault-flow" aria-hidden="true">
       <span class="vf-step">📋<small>Sous liste<br>blanche</small></span>
@@ -486,7 +569,7 @@ function flowHtml() {
     </div>`;
 }
 
-function destListHtml(wl) {
+function destListHtml(wl: WhitelistRef): string {
   return `
     <ol class="wl-list">
       ${wl.allowed.map((d, i) => `<li><strong>${escapeHtml(d.label || `Destination ${i + 1}`)}</strong>
@@ -494,11 +577,11 @@ function destListHtml(wl) {
     </ol>`;
 }
 
-function backupFilename(wl) {
+function backupFilename(wl: WhitelistRef): string {
   return `kcovenants-liste-blanche-${wl.address.split(':')[1].slice(0, 10)}.json`;
 }
 
-function bindBackup(root, wl, networkId) {
+function bindBackup(root: ParentNode, wl: WhitelistRef, networkId: string): void {
   bindBackupActions(root, { json: () => backupJson(wl, networkId), filename: backupFilename(wl), label: 'liste blanche' });
 }
 

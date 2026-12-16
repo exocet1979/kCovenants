@@ -140,7 +140,18 @@ export async function newWhitelistParams(wallet: TimeLockWallet, { recoveryAddre
   return p;
 }
 
-export function whitelistRecord<X extends object = object>(p: WhitelistParams, built: Pick<CompiledProgram, 'address'>, extra?: X) {
+/** Fiche d'une liste blanche enregistrée localement (données publiques uniquement). */
+export interface WhitelistRecord extends WhitelistRef {
+  readonly kind: string;
+  readonly maxFee: string;
+  readonly version: number;
+  readonly createdAt: number;
+}
+
+/** Fiche enregistrée localement, complétée par `extra`. */
+export function whitelistRecord(p: WhitelistParams, built: Pick<CompiledProgram, 'address'>): WhitelistRecord;
+export function whitelistRecord<X extends object>(p: WhitelistParams, built: Pick<CompiledProgram, 'address'>, extra: X): WhitelistRecord & X;
+export function whitelistRecord(p: WhitelistParams, built: Pick<CompiledProgram, 'address'>, extra?: object): WhitelistRecord {
   return {
     kind: 'whitelist',
     address: built.address,
