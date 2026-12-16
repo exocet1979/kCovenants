@@ -191,7 +191,7 @@ export function createTimeLockUI(root: HTMLElement, { connection, getContext, on
   // --- Création : récapitulatif + confirmation --------------------------------
   function renderCreateReview({ plan, built, unlockAt, now }: CreateReview, message?: string): void {
     const u = unit();
-    const lock: StoredLock = { address: built.address, unlockAt, ownerPubkey: built.ownerPubkey, amount: String(plan.received), version: built.version, createdAt: Date.now() };
+    const lock = { address: built.address, unlockAt, ownerPubkey: built.ownerPubkey, amount: String(plan.received), version: built.version, createdAt: Date.now() } satisfies StoredLock;
     show('Confirmer le time-lock', `
       <section class="card review">
         <div class="review-amount">
@@ -275,11 +275,11 @@ export function createTimeLockUI(root: HTMLElement, { connection, getContext, on
     });
   }
 
-  function renderCreateDone(lock: StoredLock, res: SendResult): void {
+  function renderCreateDone(lock: StoredLock & { readonly amount: string }, res: SendResult): void {
     show('Time-lock créé', `
       <section class="card prose done">
         <div class="done-icon">🔒</div>
-        <strong>${formatKas(BigInt(String(lock.amount)))} ${unit()} verrouillés</strong>
+        <strong>${formatKas(BigInt(lock.amount))} ${unit()} verrouillés</strong>
         <p class="muted">Jusqu’au ${escapeHtml(longDate(lock.unlockAt))}. Le contrat apparaît dans la section Covenants.</p>
         <div class="field"><span class="muted">Transaction</span><div class="address mono small">${escapeHtml(res.finalTxId)}</div></div>
         ${doneRow(res)}
