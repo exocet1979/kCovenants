@@ -1,8 +1,37 @@
 // Écran « Nœud » (panneau plein écran, comme les sous-pages de réglages de Kaspium).
 import { Status } from '../node/connection.ts';
+import type { ConnectionState, ConnectionStatus, NodeInfo } from '../node/connection.ts';
 import { STATUS_META, formatInt, escapeHtml } from './status.ts';
+import type { Settings } from '../settings.ts';
+import { el as find, control } from './dom.ts';
+import type { ElementClass } from './dom.ts';
 
-export function createNodeScreen(root, { settings, networks, onConnect, onDisconnect, onPing }) {
+/** Choix du formulaire : `mode` est la valeur du bouton radio coché ('resolver' ou 'url'). */
+export interface NodeChoice {
+  networkId: string;
+  mode: string;
+  url: string;
+}
+
+export interface NodeScreen {
+  open(): void;
+  close(): void;
+  update(state: ConnectionState): void;
+}
+
+/** `state.info` d'une connexion vérifiée : TypeError s'il manque, comme l'accès direct. */
+function infoOf(state: ConnectionState): NodeInfo {
+  if (!state.info) throw new TypeError(`Cannot read properties of ${String(state.info)} (reading 'networkId')`);
+  return state.info;
+}
+
+export function createNodeScreen(root: HTMLElement, { settings, networks, onConnect, onDisconnect, onPing }: {
+  settings: Pick<Settings, 'networkId' | 'mode' | 'url'>;
+  networks: readonly { readonly id: string; readonly label: string }[];
+  onConnect: (choice: NodeChoice) => void;
+  onDisconnect: () => void;
+  onPing: () => Promise<unknown>;
+}): NodeScreen {
   const el = document.createElement('div');
   el.className = 'sheet';
   el.hidden = true;
@@ -79,15 +108,19 @@ export function createNodeScreen(root, { settings, networks, onConnect, onDiscon
   `;
   root.appendChild(el);
 
-  const $ = (s) => el.querySelector(s);
-  const form = $('form');
+  function $(s: string): HTMLElement;
+  function $<T extends Element>(s: string, type: ElementClass<T>): T;
+  function $(s: string, type: ElementClass<Element> = HTMLElement): Element { return find(el, s, type); }
+  const form = $('form', HTMLFormElement);
+  const urlField = (): HTMLInputElement => control(form, 'url', HTMLInputElement);
+  const checkedMode = (): HTMLInputElement => find(form, 'input[name="mode"]:checked', HTMLInputElement);
 
-  form.networkId.value = settings.networkId;
-  form.querySelector(`input[name="mode"][value="${settings.mode}"]`).checked = true;
-  form.url.value = settings.url;
+  control(form, 'networkId', HTMLSelectElement).value = settings.networkId;
+  find(form, `input[name="mode"][value="${settings.mode}"]`, HTMLInputElement).checked = true;
+  urlField().value = settings.url;
 
   const syncModeUi = () => {
-    const isUrl = form.querySelector('input[name="mode"]:checked').value === 'url';
+    const isUrl = checkedMode().value === 'url';
     $('[data-url-field]').hidden = !isUrl;
     $('[data-hint-resolver]').hidden = isUrl;
   };
@@ -97,14 +130,15 @@ export function createNodeScreen(root, { settings, networks, onConnect, onDiscon
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     onConnect({
-      networkId: form.networkId.value,
-      mode: form.querySelector('input[name="mode"]:checked').value,
-      url: form.url.value.trim(),
+      networkId: control(form, 'networkId', HTMLSelectElement).value,
+      mode: checkedMode().value,
+      url: urlField().value.trim(),
     });
   });
   $('[data-disconnect]').addEventListener('click', onDisconnect);
-  $('[data-ping]').addEventListener('click', async (e) => {
-    const btn = e.currentTarget;
+  const pingBtn = $('[data-ping]', HTMLButtonElement);
+  pingBtn.addEventListener('click', async () => {
+    const btn = pingBtn; // e.currentTarget
     btn.disabled = true;
     try { await onPing(); } finally { btn.disabled = false; }
   });
@@ -114,12 +148,12 @@ export function createNodeScreen(root, { settings, networks, onConnect, onDiscon
   el.addEventListener('click', (e) => { if (e.target === el) close(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !el.hidden) close(); });
 
-  const yesNo = (v) => (v ? '<span class="ok">Oui</span>' : '<span class="warn">Non</span>');
+  const yesNo = (v: boolean): string => (v ? '<span class="ok">Oui</span>' : '<span class="warn">Non</span>');
 
   return {
     open() { el.hidden = false; },
     close,
-    update(state) {
+    update(state: ConnectionState) {
       const meta = STATUS_META[state.status];
       const hero = $('.status-hero');
       hero.dataset.tone = meta.tone;
@@ -129,14 +163,15 @@ export function createNodeScreen(root, { settings, networks, onConnect, onDiscon
       if (state.status === Status.LOADING) sub = 'Initialisation du SDK WASM Kaspa';
       else if (state.status === Status.CONNECTING) sub = state.error || (state.mode === 'resolver' ? 'Recherche d’un nœud public…' : 'Ouverture du WebSocket…');
       else if (state.status === Status.VERIFYING) sub = 'Interrogation du nœud (getServerInfo)';
-      else if (state.status === Status.CONNECTED) sub = `Nœud ${state.info.networkId} synchronisé et opérationnel`;
+      else if (state.status === Status.CONNECTED) sub = `Nœud ${infoOf(state).networkId} synchronisé et opérationnel`;
       else if (state.status === Status.UNSYNCED) sub = 'Connecté, mais le nœud n’est pas encore synchronisé';
       else if (state.status === Status.ERROR) sub = 'La connexion a échoué';
       $('.status-sub').textContent = sub;
 
-      const busy = [Status.LOADING, Status.CONNECTING, Status.VERIFYING].includes(state.status);
+      const busyStates: readonly ConnectionStatus[] = [Status.LOADING, Status.CONNECTING, Status.VERIFYING];
+      const busy = busyStates.includes(state.status);
       const live = state.status === Status.CONNECTED || state.status === Status.UNSYNCED;
-      const connectBtn = $('[data-connect]');
+      const connectBtn = $('[data-connect]', HTMLButtonElement);
       connectBtn.disabled = busy;
       connectBtn.textContent = busy ? 'Connexion…' : live ? 'Se reconnecter' : 'Se connecter';
       $('[data-disconnect]').hidden = !(busy || live);
@@ -148,8 +183,8 @@ export function createNodeScreen(root, { settings, networks, onConnect, onDiscon
       const details = $('[data-details]');
       details.hidden = !live;
       if (live) {
-        const i = state.info;
-        const set = (k, html) => { $(`[data-k="${k}"]`).innerHTML = html; };
+        const i = infoOf(state);
+        const set = (k: string, html: string) => { $(`[data-k="${k}"]`).innerHTML = html; };
         set('url', escapeHtml(state.url ?? '—'));
         set('networkId', escapeHtml(i.networkId));
         set('serverVersion', escapeHtml(i.serverVersion));
