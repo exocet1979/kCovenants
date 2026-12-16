@@ -3,7 +3,7 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { recordSend, localEntries, clearLocalHistory } from '../src/history/local.ts';
-import { HistoryService } from '../src/history/history.js';
+import { HistoryService } from '../src/history/history.ts';
 import { resetStorage } from './helpers/fixtures.ts';
 
 const realFetch = globalThis.fetch;
