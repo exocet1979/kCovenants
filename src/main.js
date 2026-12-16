@@ -16,7 +16,7 @@ import { createAddressesScreen } from './ui/addresses.js';
 import { createTimeLockUI, relative } from './ui/timelock.js';
 import { listLocks, listVaults, listLimits, listWhitelists, listDeadmen } from './covenants/registry.js';
 import { createDeadmanUI, deadmanStatusText } from './ui/deadman.js';
-import { deadmanState } from './covenants/deadman.js';
+import { deadmanState } from './covenants/deadman.ts';
 import { createWhitelistUI } from './ui/whitelist.js';
 import { whitelistState } from './covenants/whitelist.ts';
 import { createLimitUI, periodText } from './ui/limit.js';
