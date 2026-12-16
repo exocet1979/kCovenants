@@ -130,7 +130,7 @@ export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreate
               <div class="balance-label">Solde disponible</div>
               <img class="kaspa-mark" src="${kaspaMarkUrl}" alt="" aria-hidden="true" width="44" height="44" />
             </div>
-            <div class="balance" id="balance" data-stale="false" role="button" tabindex="0" aria-pressed="false" title="Double-cliquez pour masquer le solde"><span class="amount" id="balance-amount">—</span> <span class="unit" id="balance-unit">KAS</span></div>
+            <div class="balance" id="balance" data-stale="false" role="button" tabindex="0" aria-pressed="false" title="Double-cliquez (ou touchez deux fois) pour masquer le solde"><span class="amount" id="balance-amount">—</span> <span class="unit" id="balance-unit">KAS</span></div>
             <div class="balance-usd" id="balance-usd" hidden></div>
             <div class="balance-meta">
               <span class="balance-fiat" id="network-line">Réseau : —</span>
@@ -346,7 +346,7 @@ export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreate
     // Masqué : le lecteur d'écran annonce « Solde masqué » plutôt que les points.
     if (hidden) balanceEl.setAttribute('aria-label', 'Solde masqué');
     else balanceEl.removeAttribute('aria-label');
-    balanceEl.title = hidden ? 'Double-cliquez pour afficher le solde' : 'Double-cliquez pour masquer le solde';
+    balanceEl.title = hidden ? 'Double-cliquez (ou touchez deux fois) pour afficher le solde' : 'Double-cliquez (ou touchez deux fois) pour masquer le solde';
   }
   function toggleHidden(): void {
     hidden = !hidden;
@@ -354,7 +354,28 @@ export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreate
     renderFiat();
     onBalanceHiddenChange?.(hidden);
   }
-  balanceEl.addEventListener('dblclick', (e) => { e.preventDefault(); toggleHidden(); });
+  // Double-tap au doigt : détecté à la main, car tous les navigateurs mobiles (Safari iOS
+  // notamment) n'émettent pas `dblclick`. Deux appuis à moins de 350 ms et 30 px d'écart.
+  let lastTap: { at: number; x: number; y: number } | null = null;
+  let touchToggledAt = -Infinity;
+  balanceEl.addEventListener('pointerup', (e) => {
+    if (e.pointerType !== 'touch') return;
+    const now = performance.now();
+    if (lastTap && now - lastTap.at < 350 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30) {
+      lastTap = null;
+      touchToggledAt = now;
+      e.preventDefault();
+      toggleHidden();
+    } else {
+      lastTap = { at: now, x: e.clientX, y: e.clientY };
+    }
+  });
+  balanceEl.addEventListener('dblclick', (e) => {
+    e.preventDefault();
+    // Le navigateur peut émettre aussi `dblclick` après un double-tap déjà traité : on l'ignore.
+    if (performance.now() - touchToggledAt < 800) return;
+    toggleHidden();
+  });
   balanceEl.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleHidden(); }
   });
