@@ -7,7 +7,7 @@ import { rpcOf } from '../wallet/send.ts';
 import type { FeeTier, PreparedSend, SendBook, SendConnection, SendResult } from '../wallet/send.ts';
 import { el as find, control } from './dom.ts';
 import { errorMessage, isArray, prop } from '../util/json.ts';
-import { bindAddressScan, scanButtonHtml } from './qr-scanner.ts';
+import { bindAddressScans, scanButtonHtml } from './qr-scanner.ts';
 
 /** Plan confirmé à l'écran : le plan estimé et le palier de frais choisi. */
 export type ReviewedSend = PreparedSend & { tier: FeeTier };
@@ -88,7 +88,7 @@ export function createSendScreen(root: HTMLElement, { connection, onSent }: {
           <textarea name="to" rows="3" spellcheck="false" autocapitalize="off" placeholder="${unit() === 'TKAS' ? 'kaspatest:' : 'kaspa:'}…">${escapeHtml(f.to)}</textarea>
           <small class="field-error" data-err-to hidden></small>
         </label>
-        ${scanButtonHtml()}
+        ${scanButtonHtml('to', 'to')}
         <label class="field">
           <span>Montant (${unit()})</span>
           <div class="amount-row">
@@ -116,8 +116,7 @@ export function createSendScreen(root: HTMLElement, { connection, onSent }: {
 
     // Lecture de l'adresse par QR code : seule l'adresse est reprise, puis vérifiée (SDK).
     // Rien n'est envoyé : la saisie du montant et l'écran de vérification restent inchangés.
-    bindAddressScan(fm, () => control(fm, 'to', HTMLTextAreaElement), () => cur().networkId,
-      () => { find(body, '[data-err-to]', HTMLElement).hidden = true; });
+    bindAddressScans(fm, () => cur().networkId);
 
     maxBtn.addEventListener('click', () => {
       max = !max;

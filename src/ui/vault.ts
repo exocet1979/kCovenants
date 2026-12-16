@@ -19,6 +19,7 @@ import type { CovenantContext } from './context.ts';
 import type { PreparedSend, SendConnection, SendResult } from '../wallet/send.ts';
 import type { BuiltVault, VaultParams, VaultPlan, VaultRef, VaultRole, VaultState } from '../covenants/vault.ts';
 import { errorMessage, hasFields, prop } from '../util/json.ts';
+import { bindAddressScans, scanButtonHtml } from './qr-scanner.ts';
 
 /** Fiche d'un vault dans le registre local (données publiques uniquement). */
 export interface StoredVault extends VaultRef {
@@ -157,6 +158,7 @@ export function createVaultUI(root: HTMLElement, { connection, getContext, onCha
             autre appareil, avec sa propre phrase gardée à part. Seul ce wallet pourra récupérer les fonds.</small>
           <small class="field-error" data-err-recovery hidden></small>
         </label>
+        ${scanButtonHtml('recovery', 'recovery')}
         <div class="field">
           <span>Délai d’opposition</span>
           <div class="chips" data-delays>
@@ -175,6 +177,7 @@ export function createVaultUI(root: HTMLElement, { connection, getContext, onCha
     const fm = find(body, '[data-form]', HTMLFormElement);
     const amountField = () => control(fm, 'amount', HTMLInputElement);
     const recoveryField = () => control(fm, 'recovery', HTMLInputElement);
+    bindAddressScans(fm, () => ctx().networkId); // adresses par QR code
     find(body, '[data-import]', HTMLElement).addEventListener('click', () => renderImport(renderCreate));
     all(body, '[data-delay]', HTMLElement).forEach((b) => b.addEventListener('click', () => {
       all(body, '[data-delay]', HTMLElement).forEach((x) => x.classList.toggle('on', x === b));

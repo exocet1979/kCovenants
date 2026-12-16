@@ -21,6 +21,7 @@ import type { WhitelistParams, WhitelistPlan, WhitelistRef, WhitelistState } fro
 import type { VaultRole } from '../covenants/vault.ts';
 import type { CompiledProgram } from '../covenants/program.ts';
 import { errorMessage, hasFields, isArray, prop } from '../util/json.ts';
+import { bindAddressScans, scanButtonHtml } from './qr-scanner.ts';
 
 /** Fiche d'une liste blanche dans le registre local (données publiques uniquement). */
 export interface StoredWhitelist extends WhitelistRef {
@@ -160,6 +161,7 @@ export function createWhitelistUI(root: HTMLElement, { connection, getContext, o
             <div class="wl-dest">
               <input name="label${i}" placeholder="Nom (facultatif), ex. Cold wallet" maxlength="40" value="${escapeHtml(x.label)}" />
               <input name="dest${i}" spellcheck="false" placeholder="${prefix}…" value="${escapeHtml(x.address)}" />
+              ${scanButtonHtml(`dest${i}`, 'dest')}
             </div>`).join('')}
           <small class="muted">Ces adresses sont <strong>inscrites dans le contrat</strong> : impossible de les modifier ensuite
             (seule la clé de récupération peut sortir les fonds pour recréer une liste).</small>
@@ -172,6 +174,7 @@ export function createWhitelistUI(root: HTMLElement, { connection, getContext, o
             sortir les fonds vers une adresse hors liste.</small>
           <small class="field-error" data-err-recovery hidden></small>
         </label>
+        ${scanButtonHtml('recovery', 'recovery')}
         <div class="inline-error" data-err hidden></div>
         <button class="btn btn-primary btn-block" type="submit">Vérifier la liste blanche</button>
       </form>
@@ -182,6 +185,7 @@ export function createWhitelistUI(root: HTMLElement, { connection, getContext, o
     const fm = find(body, '[data-form]', HTMLFormElement);
     const amountField = () => control(fm, 'amount', HTMLInputElement);
     find(body, '[data-import]', HTMLElement).addEventListener('click', () => renderImport(renderCreate));
+    bindAddressScans(fm, () => ctx().networkId); // adresses par QR code
     fm.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (busy) return;

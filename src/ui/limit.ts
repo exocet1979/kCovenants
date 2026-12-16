@@ -23,6 +23,7 @@ import type { LimitParams, LimitPlan, LimitRef, LimitState } from '../covenants/
 import type { VaultRole } from '../covenants/vault.ts';
 import type { CompiledProgram } from '../covenants/program.ts';
 import { errorMessage, hasFields, prop } from '../util/json.ts';
+import { bindAddressScans, scanButtonHtml } from './qr-scanner.ts';
 
 /** Fiche d'une limite de dépense dans le registre local (données publiques uniquement). */
 export interface StoredLimit extends LimitRef {
@@ -178,6 +179,7 @@ export function createLimitUI(root: HTMLElement, { connection, getContext, onCha
             sortir les fonds sans plafond.</small>
           <small class="field-error" data-err-recovery hidden></small>
         </label>
+        ${scanButtonHtml('recovery', 'recovery')}
         <div class="inline-error" data-err hidden></div>
         <button class="btn btn-primary btn-block" type="submit">Vérifier la limite</button>
       </form>
@@ -188,6 +190,7 @@ export function createLimitUI(root: HTMLElement, { connection, getContext, onCha
     const fm = find(body, '[data-form]', HTMLFormElement);
     const amountField = () => control(fm, 'amount', HTMLInputElement);
     const maxField = () => control(fm, 'max', HTMLInputElement);
+    bindAddressScans(fm, () => ctx().networkId); // adresses par QR code
     const recoveryField = () => control(fm, 'recovery', HTMLInputElement);
     find(body, '[data-import]', HTMLElement).addEventListener('click', () => renderImport(renderCreate));
     all(body, '[data-period]', HTMLElement).forEach((b) => b.addEventListener('click', () => {
@@ -411,6 +414,7 @@ export function createLimitUI(root: HTMLElement, { connection, getContext, onCha
                 <input name="to" spellcheck="false" value="${escapeHtml(bookOf(c).currentReceive.address)}" required />
                 <small class="muted">Par défaut, votre propre adresse de réception.</small>
                 <small class="field-error" data-err-to hidden></small></label>
+              ${scanButtonHtml('to', 'to')}
               <div class="inline-error" data-err hidden></div>
               <button class="btn btn-primary btn-block" type="submit">Vérifier le retrait</button>
             </form>`
@@ -453,6 +457,7 @@ export function createLimitUI(root: HTMLElement, { connection, getContext, onCha
     if (recover instanceof HTMLButtonElement) recover.addEventListener('click', () => startRecover(limit, recover));
     const wf = body.querySelector('[data-wform]');
     if (wf instanceof HTMLFormElement) {
+      bindAddressScans(wf, () => ctx().networkId); // destinataire par QR code
       // Le formulaire de retrait n'est affiché qu'avec un état lu (st).
       const state = st;
       find(wf, '[data-maxbtn]', HTMLElement).addEventListener('click', () => {
