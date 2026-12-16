@@ -2,7 +2,7 @@
 // Le changement ne déchiffre rien : il n'affiche que des données publiques (nom, adresse n° 0).
 import { listWallets, receiveAddress, renameWallet } from '../wallet/wallet.ts';
 import { escapeHtml } from './status.ts';
-import { shortAddr } from './vault.js';
+import { shortAddr } from './vault.ts';
 
 const CLOSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
 

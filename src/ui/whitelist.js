@@ -9,7 +9,7 @@ import {
   whitelistState, roleOf, planPay, planRecover, executeWithWallet, backupJson, importBackup,
 } from '../covenants/whitelist.ts';
 import { saveWhitelist, removeWhitelist } from '../covenants/registry.ts';
-import { shortAddr } from './vault.js';
+import { shortAddr } from './vault.ts';
 import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.ts';
 import { escapeHtml } from './status.ts';
 import { backupActionsHtml, bindBackupActions } from './backup-file.ts';

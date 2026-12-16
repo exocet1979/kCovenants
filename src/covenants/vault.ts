@@ -162,8 +162,18 @@ export async function newVaultParams(wallet: TimeLockWallet, recoveryAddress: un
   return p;
 }
 
-/** Fiche enregistrée localement (données publiques uniquement). */
-export function vaultRecord<X extends object = object>(p: VaultParams, built: Pick<BuiltVault, 'vaultAddress' | 'unvaultingAddress'>, extra?: X) {
+/** Fiche d'un vault enregistrée localement (données publiques uniquement). */
+export interface VaultRecord extends VaultRef {
+  readonly kind: string;
+  readonly maxFee: string;
+  readonly version: number;
+  readonly createdAt: number;
+}
+
+/** Fiche enregistrée localement (données publiques uniquement), complétée par `extra`. */
+export function vaultRecord(p: VaultParams, built: Pick<BuiltVault, 'vaultAddress' | 'unvaultingAddress'>): VaultRecord;
+export function vaultRecord<X extends object>(p: VaultParams, built: Pick<BuiltVault, 'vaultAddress' | 'unvaultingAddress'>, extra: X): VaultRecord & X;
+export function vaultRecord(p: VaultParams, built: Pick<BuiltVault, 'vaultAddress' | 'unvaultingAddress'>, extra?: object): VaultRecord {
   return {
     kind: 'vault',
     address: built.vaultAddress,           // identifiant

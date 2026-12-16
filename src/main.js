@@ -21,7 +21,7 @@ import { createWhitelistUI } from './ui/whitelist.js';
 import { whitelistState } from './covenants/whitelist.ts';
 import { createLimitUI, periodText } from './ui/limit.js';
 import { limitState } from './covenants/limit.ts';
-import { createVaultUI, durationText } from './ui/vault.js';
+import { createVaultUI, durationText } from './ui/vault.ts';
 import { vaultState, daaToMs } from './covenants/vault.ts';
 import { networkTime } from './covenants/timelock.ts';
 import { formatKas, unitFor } from './wallet/balance.ts';

@@ -13,6 +13,51 @@ import { longDate, relative } from './timelock.ts';
 import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.ts';
 import { escapeHtml } from './status.ts';
 import { backupActionsHtml, bindBackupActions } from './backup-file.ts';
+import { el as find, all, control } from './dom.ts';
+import { bookOf, rpcFor, walletOf } from './context.ts';
+import type { CovenantContext } from './context.ts';
+import type { PreparedSend, SendConnection, SendResult } from '../wallet/send.ts';
+import type { BuiltVault, VaultParams, VaultPlan, VaultRef, VaultRole, VaultState } from '../covenants/vault.ts';
+import { errorMessage, prop } from '../util/json.ts';
+
+/** Fiche d'un vault dans le registre local (données publiques uniquement). */
+export interface StoredVault extends VaultRef {
+  readonly kind?: string;
+  /** Rôle du wallet qui a enregistré la fiche. */
+  readonly role?: VaultRole | null;
+  readonly recoveryAddress?: string;
+  /** Montant déposé à la création (sompi, en texte). */
+  readonly amount?: string;
+  readonly createdAt?: number;
+  readonly imported?: boolean;
+  readonly status?: string;
+  readonly fundTxId?: string;
+  readonly covenantId?: string;
+  readonly lastTxId?: string;
+  readonly lastOp?: VaultPlan['op'];
+}
+
+/** Événement transmis à l'app : dépôt (sent + plan), opération (vaultOp + txid) ou import ({}). */
+export interface VaultChange {
+  sent?: SendResult;
+  plan?: PreparedSend;
+  vaultOp?: VaultPlan['op'];
+  txid?: string;
+}
+
+export interface VaultUI {
+  openCreate(): void;
+  openDetail(vault: StoredVault): void;
+}
+
+/** Champs ajoutés par l'écran à la fiche d'un vault créé ici. */
+interface StoredVaultExtra { role: VaultRole; recoveryAddress: string; amount: string }
+
+/** Saisie en cours du formulaire de création. */
+interface VaultDraft { amount: string; recovery: string; delay: string }
+
+/** Création vérifiée, présentée pour confirmation. */
+interface CreateReview { plan: PreparedSend; params: VaultParams; built: BuiltVault }
 
 const DELAYS = [
   { id: '10m', label: '10 min', ms: 10 * 60_000, hint: 'pour tester' },
@@ -24,7 +69,11 @@ const DELAYS = [
 
 const BACK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>';
 
-export function createVaultUI(root, { connection, getContext, onChanged }) {
+export function createVaultUI(root: HTMLElement, { connection, getContext, onChanged }: {
+  connection: SendConnection;
+  getContext: () => CovenantContext;
+  onChanged?: (change: VaultChange) => void;
+}): VaultUI {
   const el = document.createElement('div');
   el.className = 'sheet';
   el.hidden = true;
@@ -40,11 +89,11 @@ export function createVaultUI(root, { connection, getContext, onChanged }) {
       <div class="step-body" data-body></div>
     </div>`;
   root.appendChild(el);
-  const body = el.querySelector('[data-body]');
-  const title = el.querySelector('[data-title]');
+  const body = find(el, '[data-body]', HTMLElement);
+  const title = find(el, '[data-title]', HTMLElement);
   let busy = false;
-  let back = null;
-  let timer = null;
+  let back: (() => void) | null = null;
+  let timer: ReturnType<typeof setInterval> | undefined;
 
   const ctx = () => getContext(); // { wallet, book, networkId, address, balance }
   const unit = () => unitFor(ctx().networkId);
@@ -54,26 +103,28 @@ export function createVaultUI(root, { connection, getContext, onChanged }) {
     body.innerHTML = '';
     clearInterval(timer);
   };
-  el.querySelector('[data-back]').addEventListener('click', () => { if (!busy) (back ?? close)(); });
+  find(el, '[data-back]', HTMLElement).addEventListener('click', () => { if (!busy) (back ?? close)(); });
   el.addEventListener('click', (e) => { if (e.target === el) close(); });
 
-  const show = (t, html, onBack = null) => {
+  const show = (t: string, html: string, onBack: (() => void) | null = null): void => {
     title.textContent = t;
     body.innerHTML = html;
     back = onBack;
     clearInterval(timer);
   };
-  const fail = (sel, msg) => { const x = body.querySelector(sel); if (x) { x.hidden = false; x.textContent = msg; } };
-  const feeRate = async () => {
-    const tiers = await getFeeTiers(connection.rpc);
+  const fail = (sel: string, msg: string): void => { const x = body.querySelector(sel); if (x instanceof HTMLElement) { x.hidden = false; x.textContent = msg; } };
+  const feeRate = async (): Promise<number> => {
+    const tiers = await getFeeTiers(rpcFor(connection, 'getFeeEstimate'));
     return (tiers.find((t) => t.id === 'normal') ?? tiers[0]).feeRate;
   };
 
   // --- Création : paramètres --------------------------------------------------
-  let draft = null; // { amount, recovery, delay }
+  let draft: VaultDraft | null = null; // { amount, recovery, delay }
+  // Posé par le formulaire avant le récapitulatif.
+  const draftOf = (): VaultDraft => { if (!draft) throw new TypeError("Cannot read properties of null (reading 'recovery')"); return draft; };
 
-  function renderCreate() {
-    const d = draft ?? { amount: '', recovery: '', delay: '1d' };
+  function renderCreate(): void {
+    const d: VaultDraft = draft ?? { amount: '', recovery: '', delay: '1d' };
     show('Nouveau vault', `
       <section class="card prose tl-intro">
         ${flowSvg()}
@@ -110,33 +161,41 @@ export function createVaultUI(root, { connection, getContext, onChanged }) {
         <p class="muted small">Ce wallet est la clé de récupération d’un vault ?</p>
         <button type="button" class="btn btn-ghost btn-sm" data-import>Importer une sauvegarde de vault</button>
       </section>`);
-    const fm = body.querySelector('[data-form]');
-    body.querySelector('[data-import]').addEventListener('click', () => renderImport(renderCreate));
-    body.querySelectorAll('[data-delay]').forEach((b) => b.addEventListener('click', () => {
-      body.querySelectorAll('[data-delay]').forEach((x) => x.classList.toggle('on', x === b));
+    const fm = find(body, '[data-form]', HTMLFormElement);
+    const amountField = () => control(fm, 'amount', HTMLInputElement);
+    const recoveryField = () => control(fm, 'recovery', HTMLInputElement);
+    find(body, '[data-import]', HTMLElement).addEventListener('click', () => renderImport(renderCreate));
+    all(body, '[data-delay]', HTMLElement).forEach((b) => b.addEventListener('click', () => {
+      all(body, '[data-delay]', HTMLElement).forEach((x) => x.classList.toggle('on', x === b));
     }));
     fm.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (busy) return;
-      body.querySelectorAll('.field-error, [data-err]').forEach((x) => { x.hidden = true; });
-      const delay = body.querySelector('[data-delay].on')?.dataset.delay ?? '1d';
-      draft = { amount: fm.amount.value, recovery: fm.recovery.value.trim(), delay };
-      try { parseKasAmount(fm.amount.value); } catch (ex) { fail('[data-err-amount]', ex.message); return; }
-      if (!draft.recovery) { fail('[data-err-recovery]', 'Indiquez l’adresse du wallet de récupération.'); return; }
+      all(body, '.field-error, [data-err]', HTMLElement).forEach((x) => { x.hidden = true; });
+      const on = body.querySelector('[data-delay].on');
+      const delay = (on instanceof HTMLElement ? on.dataset.delay : undefined) ?? '1d';
+      const current: VaultDraft = { amount: amountField().value, recovery: recoveryField().value.trim(), delay };
+      draft = current;
+      // parseKasAmount ne lève que des SendError (message toujours présent).
+      try { parseKasAmount(amountField().value); } catch (ex) { fail('[data-err-amount]', String(prop(ex, 'message'))); return; }
+      if (!current.recovery) { fail('[data-err-recovery]', 'Indiquez l’adresse du wallet de récupération.'); return; }
       const c = ctx();
-      if (c.book.lookup(draft.recovery)) {
+      if (bookOf(c).lookup(current.recovery)) {
         fail('[data-err-recovery]', 'Cette adresse appartient à CE wallet : une même phrase protégerait les deux clés. Utilisez un autre wallet.');
         return;
       }
-      const btn = fm.querySelector('button[type="submit"]');
+      const btn = find(fm, 'button[type="submit"]', HTMLButtonElement);
       busy = true; btn.disabled = true; btn.textContent = 'Compilation du contrat…';
       try {
-        const delayMs = DELAYS.find((x) => x.id === delay).ms;
-        const params = await newVaultParams(c.wallet, draft.recovery, delayMs, c.networkId);
+        const choice = DELAYS.find((x) => x.id === delay);
+        // Chaque puce porte l'id d'un délai.
+        if (!choice) throw new TypeError("Cannot read properties of undefined (reading 'ms')");
+        const delayMs = choice.ms;
+        const params = await newVaultParams(walletOf(c), current.recovery, delayMs, c.networkId);
         const built = await buildVault(params, c.networkId);
         btn.textContent = 'Estimation…';
         const plan = await prepareSend({
-          connection, book: c.book, to: built.vaultAddress, amount: fm.amount.value, max: false, feeRate: await feeRate(), networkId: c.networkId, genesis: true,
+          connection, book: bookOf(c), to: built.vaultAddress, amount: amountField().value, max: false, feeRate: await feeRate(), networkId: c.networkId, genesis: true,
         });
         busy = false;
         renderCreateReview({ plan, params, built });
@@ -144,15 +203,16 @@ export function createVaultUI(root, { connection, getContext, onChanged }) {
         busy = false; btn.disabled = false; btn.textContent = 'Vérifier le vault';
         const target = ex instanceof SendError && ex.code === 'amount' ? '[data-err-amount]'
           : ex instanceof SendError && ex.code === 'recovery' ? '[data-err-recovery]' : '[data-err]';
-        fail(target, ex?.message || String(ex));
+        fail(target, errorMessage(ex));
       }
     });
   }
 
   // --- Création : récapitulatif + confirmation --------------------------------
-  function renderCreateReview({ plan, params, built }, message) {
+  function renderCreateReview({ plan, params, built }: CreateReview, message?: string): void {
     const u = unit();
-    const vault = vaultRecord(params, built, { role: 'owner', recoveryAddress: draft.recovery, amount: String(plan.received) });
+    const draft = draftOf();
+    const vault = vaultRecord(params, built, { role: 'owner', recoveryAddress: draft.recovery, amount: String(plan.received) } satisfies StoredVaultExtra);
     const delayTxt = durationText(daaToMs(params.delayDaa));
     show('Confirmer le vault', `
       <section class="card review">
@@ -201,42 +261,46 @@ export function createVaultUI(root, { connection, getContext, onChanged }) {
         <div class="inline-error" data-err ${message ? '' : 'hidden'}>${message ? escapeHtml(message) : ''}</div>
         <button class="btn btn-primary btn-block" type="submit" disabled>Signer et placer au coffre</button>
       </form>`, () => renderCreate());
-    const fm = body.querySelector('[data-form]');
-    const btn = fm.querySelector('button[type="submit"]');
-    fm.ack.addEventListener('change', () => { btn.disabled = !fm.ack.checked; });
+    const fm = find(body, '[data-form]', HTMLFormElement);
+    const btn = find(fm, 'button[type="submit"]', HTMLButtonElement);
+    const ack = () => control(fm, 'ack', HTMLInputElement);
+    const pwField = () => control(fm, 'pw', HTMLInputElement);
+    ack().addEventListener('change', () => { btn.disabled = !ack().checked; });
     bindBackup(body, vault, plan.networkId);
     fm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (busy || !fm.ack.checked) return;
-      const pw = fm.pw.value;
-      fm.pw.value = '';
+      if (busy || !ack().checked) return;
+      const pw = pwField().value;
+      pwField().value = '';
       if (!pw) return;
       busy = true; btn.disabled = true; btn.textContent = 'Signature et diffusion…';
       const c = ctx();
       // Enregistré AVANT la diffusion : si la page se ferme ensuite, le vault reste retrouvable.
-      saveVault(c.address, c.networkId, { ...vault, status: 'pending' });
+      const pending: StoredVault = { ...vault, status: 'pending' };
+      saveVault(String(c.address), c.networkId, pending);
       try {
-        const res = await executeSend({ connection, book: c.book, plan, password: pw });
-        saveVault(c.address, c.networkId, { ...vault, status: 'funded', fundTxId: res.finalTxId, covenantId: res.covenantId ?? undefined });
+        const res = await executeSend({ connection, book: bookOf(c), plan, password: pw });
+        const funded: StoredVault = { ...vault, status: 'funded', fundTxId: res.finalTxId, covenantId: res.covenantId ?? undefined };
+        saveVault(String(c.address), c.networkId, funded);
         busy = false;
         onChanged?.({ sent: res, plan });
         renderCreateDone(vault, res);
       } catch (ex) {
         busy = false;
-        if (!(ex?.txids?.length)) removeVault(c.address, c.networkId, vault.address);
+        if (!(prop(prop(ex, 'txids'), 'length'))) removeVault(String(c.address), c.networkId, vault.address);
         if (ex instanceof WrongPasswordError) {
           btn.disabled = false; btn.textContent = 'Signer et placer au coffre';
           fail('[data-err]', 'Mot de passe incorrect. Rien n’a été signé.');
-          fm.pw.focus();
+          pwField().focus();
           return;
         }
         if (ex instanceof SendError && ex.code === 'changed') { renderCreate(); return; }
-        renderCreateReview({ plan, params, built }, ex?.message || String(ex));
+        renderCreateReview({ plan, params, built }, errorMessage(ex));
       }
     });
   }
 
-  function renderCreateDone(vault, res) {
+  function renderCreateDone(vault: StoredVault & { readonly amount: string }, res: SendResult): void {
     show('Vault créé', `
       <section class="card prose done">
         <div class="done-icon">🏦</div>
@@ -249,11 +313,11 @@ export function createVaultUI(root, { connection, getContext, onChanged }) {
         <button class="btn btn-primary btn-block" data-close>Terminé</button>
       </section>`, close);
     bindBackup(body, vault, ctx().networkId);
-    body.querySelector('[data-close]').addEventListener('click', close);
+    find(body, '[data-close]', HTMLElement).addEventListener('click', close);
   }
 
   // --- Import d'une sauvegarde (wallet de récupération, ou restauration) --------------
-  function renderImport(onBack = close, message) {
+  function renderImport(onBack: () => void = close, message?: string): void {
     show('Importer un vault', `
       <section class="card prose">
         <p>Choisissez le fichier de sauvegarde <span class="mono small">kcovenants-vault-….json</span> exporté à la création du vault.
@@ -266,42 +330,45 @@ export function createVaultUI(root, { connection, getContext, onChanged }) {
         <div class="inline-error" data-err ${message ? '' : 'hidden'}>${message ? escapeHtml(message) : ''}</div>
         <button class="btn btn-primary btn-block" type="submit">Vérifier et importer</button>
       </form>`, onBack);
-    const fm = body.querySelector('[data-form]');
+    const fm = find(body, '[data-form]', HTMLFormElement);
     fm.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (busy) return;
-      const btn = fm.querySelector('button');
+      const btn = find(fm, 'button', HTMLButtonElement);
       busy = true; btn.disabled = true; btn.textContent = 'Vérification…';
       try {
-        const text = fm.file.files?.[0] ? await fm.file.files[0].text() : fm.text.value;
+        const files = control(fm, 'file', HTMLInputElement).files;
+        const file = files?.[0];
+        const text = file ? await file.text() : control(fm, 'text', HTMLTextAreaElement).value;
         if (!text.trim()) throw new SendError('Choisissez un fichier ou collez son contenu.');
         const c = ctx();
         const vault = await importBackup(text, c.networkId);
-        const role = await roleOf(c.wallet, vault);
+        const role = await roleOf(walletOf(c), vault);
         if (!role) throw new SendError('Ce wallet n’est ni le propriétaire ni la clé de récupération de ce vault. Import refusé.');
-        saveVault(c.address, c.networkId, { ...vault, role, status: 'funded' });
+        const saved: StoredVault = { ...vault, role, status: 'funded' };
+        saveVault(String(c.address), c.networkId, saved);
         busy = false;
         onChanged?.({});
         renderDetail({ ...vault, role });
       } catch (ex) {
         busy = false;
-        renderImport(onBack, ex?.message || String(ex));
+        renderImport(onBack, errorMessage(ex));
       }
     });
   }
 
   // --- Fiche d'un vault -----------------------------------------------------------
-  async function renderDetail(vault) {
+  async function renderDetail(vault: StoredVault): Promise<void> {
     show('Vault', '<section class="card prose"><p class="muted">Lecture du vault…</p></section>', close);
     const c = ctx();
-    let st = null;
-    let role = null;
-    let error = null;
+    let st: VaultState | null = null;
+    let role: VaultRole | null = null;
+    let error: string | null = null;
     try {
-      role = await roleOf(c.wallet, vault);
+      role = await roleOf(walletOf(c), vault);
       if (!connection.isReady) throw new Error('Aucun nœud connecté.');
-      st = await vaultState(connection.rpc, vault);
-    } catch (ex) { error = ex?.message || String(ex); }
+      st = await vaultState(rpcFor(connection, 'getUtxosByAddresses'), vault);
+    } catch (ex) { error = errorMessage(ex); }
     const u = unit();
     const delayTxt = durationText(daaToMs(vault.delayDaa));
     const vaulted = st?.vaulted.total ?? null;
@@ -315,7 +382,7 @@ export function createVaultUI(root, { connection, getContext, onChanged }) {
     if (st && !empty) {
       if (role === 'owner') {
         actions = `<section class="card form">
-          ${vaulted > 0n ? `<button class="btn btn-primary btn-block" data-op="unvault">Lancer un retrait (${formatKas(vaulted)} ${u})</button>
+          ${vaulted !== null && vaulted > 0n ? `<button class="btn btn-primary btn-block" data-op="unvault">Lancer un retrait (${formatKas(vaulted)} ${u})</button>
             <p class="hint">Les fonds passent en « retrait en cours ». Vous pourrez les envoyer où vous voulez après ${escapeHtml(delayTxt)}.</p>` : ''}
           ${pending ? (matured > 0n
             ? `<button class="btn btn-primary btn-block" data-op="complete">Finaliser le retrait vers mon wallet</button>`
@@ -360,10 +427,14 @@ export function createVaultUI(root, { connection, getContext, onChanged }) {
       </section>
       ${actions}`, close);
     bindBackup(body, vault, c.networkId);
-    body.querySelector('[data-copy]')?.addEventListener('click', async (e) => {
-      try { await navigator.clipboard.writeText(vault.address); e.target.textContent = 'Copiée ✓'; } catch { e.target.textContent = 'Échec'; }
-    });
-    body.querySelectorAll('[data-op]').forEach((b) => b.addEventListener('click', () => startOp(vault, role, b.dataset.op, b)));
+    const copy = body.querySelector('[data-copy]');
+    if (copy) {
+      copy.addEventListener('click', async () => {
+        try { await navigator.clipboard.writeText(vault.address); copy.textContent = 'Copiée ✓'; } catch { copy.textContent = 'Échec'; }
+      });
+    }
+    const myRole = role;
+    all(body, '[data-op]', HTMLButtonElement).forEach((b) => b.addEventListener('click', () => startOp(vault, myRole, b.dataset.op, b)));
     if (pending && matured !== unv) {
       const startedAt = Date.now();
       timer = setInterval(() => {
@@ -373,25 +444,26 @@ export function createVaultUI(root, { connection, getContext, onChanged }) {
     }
   }
 
-  async function startOp(vault, role, op, btn) {
+  async function startOp(vault: StoredVault, role: VaultRole | null, op: string | undefined, btn: HTMLButtonElement): Promise<void> {
     const c = ctx();
     btn.disabled = true; const label = btn.textContent; btn.textContent = 'Préparation…';
     try {
-      const args = { connection, vault, networkId: c.networkId, feeRate: await feeRate(), destination: c.book.currentReceive.address };
+      const args = { connection, vault, networkId: c.networkId, feeRate: await feeRate(), destination: bookOf(c).currentReceive.address };
       const plan = op === 'unvault' ? await planUnvault(args) : op === 'complete' ? await planComplete(args) : await planRecover(args);
       renderOpReview(plan, role);
     } catch (ex) {
       btn.disabled = false; btn.textContent = label;
       const box = document.createElement('div');
       box.className = 'inline-error';
-      box.textContent = ex?.message || String(ex);
+      box.textContent = errorMessage(ex);
       btn.after(box);
     }
   }
 
-  function renderOpReview(plan, role, message) {
+  function renderOpReview(plan: VaultPlan<StoredVault>, role: VaultRole | null, message?: string): void {
     const u = unit();
     const c = ctx();
+    const book = bookOf(c);
     const delayTxt = durationText(daaToMs(plan.vault.delayDaa));
     const T = {
       unvault: {
@@ -401,15 +473,17 @@ export function createVaultUI(root, { connection, getContext, onChanged }) {
       },
       complete: {
         title: 'Finaliser le retrait', head: 'Vous recevez', cta: 'Signer et finaliser',
-        to: `Vers votre adresse de réception n° ${c.book.currentReceive.index}`,
+        to: `Vers votre adresse de réception n° ${book.currentReceive.index}`,
         note: 'Le délai d’opposition est écoulé : les fonds quittent le vault.',
       },
       recover: {
         title: 'Récupérer les fonds', head: 'Vous récupérez', cta: 'Signer et récupérer',
-        to: `Vers votre adresse de réception n° ${c.book.currentReceive.index} (wallet de récupération)`,
+        to: `Vers votre adresse de réception n° ${book.currentReceive.index} (wallet de récupération)`,
         note: 'Tous les fonds du vault (au coffre et en retrait) quittent le vault vers ce wallet.',
       },
     }[plan.op];
+    // Seuls les retraits et les récupérations peuvent laisser des dépôts de côté.
+    const skipped = plan.op === 'complete' ? undefined : plan.skipped;
     show(T.title, `
       <section class="card review">
         <div class="review-amount">
@@ -424,7 +498,7 @@ export function createVaultUI(root, { connection, getContext, onChanged }) {
           <dt>Vault</dt><dd class="mono small">${escapeHtml(shortAddr(plan.vault.address))}</dd>
         </dl>
         <p class="hint">${T.note}</p>
-        ${plan.skipped ? `<p class="inline-warn">${plan.skipped} dépôt(s) ${plan.op === 'unvault' ? 'de moins de 0,1 KAS, ou au-delà de 40 par transaction,' : 'au-delà de 40 par transaction'} ne sont pas inclus : relancez l’opération ensuite.</p>` : ''}
+        ${skipped ? `<p class="inline-warn">${skipped} dépôt(s) ${plan.op === 'unvault' ? 'de moins de 0,1 KAS, ou au-delà de 40 par transaction,' : 'au-delà de 40 par transaction'} ne sont pas inclus : relancez l’opération ensuite.</p>` : ''}
         <p class="hint">Signature avec la clé de votre adresse de réception n° 0 (${role === 'recovery' ? 'clé de récupération' : 'propriétaire'}).</p>
       </section>
       <form class="card form" data-form autocomplete="off">
@@ -433,22 +507,23 @@ export function createVaultUI(root, { connection, getContext, onChanged }) {
         <div class="inline-error" data-err ${message ? '' : 'hidden'}>${message ? escapeHtml(message) : ''}</div>
         <button class="btn ${plan.op === 'recover' ? 'btn-danger' : 'btn-primary'} btn-block" type="submit">${T.cta}</button>
       </form>`, () => renderDetail(plan.vault));
-    const fm = body.querySelector('[data-form]');
-    fm.pw.focus();
+    const fm = find(body, '[data-form]', HTMLFormElement);
+    const pwField = () => control(fm, 'pw', HTMLInputElement);
+    pwField().focus();
     fm.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (busy) return;
-      const pw = fm.pw.value;
-      fm.pw.value = '';
+      const pw = pwField().value;
+      pwField().value = '';
       if (!pw) return;
-      const btn = fm.querySelector('button');
+      const btn = find(fm, 'button', HTMLButtonElement);
       busy = true; btn.disabled = true; btn.textContent = 'Signature et diffusion…';
       const cc = ctx();
       try {
-        const res = await executeWithWallet({ connection, plan, wallet: cc.wallet, book: cc.book, password: pw, role });
+        const res = await executeWithWallet({ connection, plan, wallet: walletOf(cc), book: bookOf(cc), password: pw, role });
         busy = false;
         const vault = { ...plan.vault, lastTxId: res.txid, lastOp: plan.op };
-        saveVault(cc.address, cc.networkId, vault);
+        saveVault(String(cc.address), cc.networkId, vault);
         onChanged?.({ vaultOp: plan.op, txid: res.txid });
         show('Opération envoyée', `
           <section class="card prose done">
@@ -458,11 +533,11 @@ export function createVaultUI(root, { connection, getContext, onChanged }) {
             <div class="field"><span class="muted">Transaction</span><div class="address mono small">${escapeHtml(res.txid)}</div></div>
             <button class="btn btn-primary btn-block" data-close>Terminé</button>
           </section>`, close);
-        body.querySelector('[data-close]').addEventListener('click', close);
+        find(body, '[data-close]', HTMLElement).addEventListener('click', close);
       } catch (ex) {
         busy = false;
         if (ex instanceof WrongPasswordError) { renderOpReview(plan, role, 'Mot de passe incorrect. Rien n’a été signé.'); return; }
-        renderOpReview(plan, role, ex?.message || String(ex));
+        renderOpReview(plan, role, errorMessage(ex));
       }
     });
   }
@@ -474,7 +549,7 @@ export function createVaultUI(root, { connection, getContext, onChanged }) {
       el.hidden = false;
       renderCreate();
     },
-    openDetail(vault) {
+    openDetail(vault: StoredVault) {
       if (!el.hidden) return;
       el.hidden = false;
       renderDetail(vault);
@@ -483,7 +558,7 @@ export function createVaultUI(root, { connection, getContext, onChanged }) {
 }
 
 /** Schéma : coffre → retrait en cours (délai) → destination, avec la flèche de récupération. */
-function flowSvg(delay = 'délai') {
+function flowSvg(delay = 'délai'): string {
   return `
     <div class="vault-flow" aria-hidden="true">
       <span class="vf-step">🏦<small>Au coffre</small></span>
@@ -495,7 +570,7 @@ function flowSvg(delay = 'délai') {
     </div>`;
 }
 
-export function durationText(ms) {
+export function durationText(ms: number): string {
   const min = Math.round(ms / 60_000);
   if (min < 60) return `${min} min`;
   const h = Math.round(min / 60);
@@ -503,15 +578,15 @@ export function durationText(ms) {
   return `${Math.round(h / 24)} jours`;
 }
 
-function backupFilename(vault) {
+function backupFilename(vault: VaultRef): string {
   return `kcovenants-vault-${vault.address.split(':')[1].slice(0, 10)}.json`;
 }
 
-function bindBackup(root, vault, networkId) {
+function bindBackup(root: ParentNode, vault: VaultRef, networkId: string): void {
   bindBackupActions(root, { json: () => backupJson(vault, networkId), filename: backupFilename(vault), label: 'vault' });
 }
 
-export function shortAddr(a) {
+export function shortAddr(a: string): string {
   const [p, b] = String(a).split(':');
   return b ? `${p}:${b.slice(0, 8)}…${b.slice(-8)}` : a;
 }

@@ -10,7 +10,7 @@ import {
 import { daaToMs } from '../covenants/vault.ts';
 import { saveDeadman, removeDeadman } from '../covenants/registry.ts';
 import { relative } from './timelock.ts';
-import { shortAddr } from './vault.js';
+import { shortAddr } from './vault.ts';
 import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.ts';
 import { escapeHtml } from './status.ts';
 import { backupActionsHtml, bindBackupActions } from './backup-file.ts';
