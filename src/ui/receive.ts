@@ -1,7 +1,18 @@
 // Écran « Recevoir » : affiche l'adresse de réception (publique) courante et permet d'en générer une nouvelle.
 import { escapeHtml } from './status.ts';
+import { el as find } from './dom.ts';
+import { errorMessage } from '../util/json.ts';
+import type { AddressEntry } from '../wallet/addresses.ts';
 
-export function createReceiveScreen(root, { onNewAddress }) {
+/** Adresse affichée : son numéro et sa forme texte. */
+type ShownEntry = Pick<AddressEntry, 'index' | 'address'>;
+
+export interface ReceiveScreen {
+  open(args: { entry: ShownEntry; networkId: string }): void;
+  rotated(entry: ShownEntry, fromIndex: number): void;
+}
+
+export function createReceiveScreen(root: HTMLElement, { onNewAddress }: { onNewAddress: () => Promise<ShownEntry> }): ReceiveScreen {
   const el = document.createElement('div');
   el.className = 'sheet';
   el.hidden = true;
@@ -30,15 +41,16 @@ export function createReceiveScreen(root, { onNewAddress }) {
     </div>
   `;
   root.appendChild(el);
-  const $ = (s) => el.querySelector(s);
+  const $ = (s: string): HTMLElement => find(el, s, HTMLElement);
   let address = '';
   let networkId = '';
 
   const close = () => { el.hidden = true; };
   $('[data-close]').addEventListener('click', close);
   el.addEventListener('click', (e) => { if (e.target === el) close(); });
-  $('[data-copy]').addEventListener('click', async (e) => {
-    const btn = e.currentTarget;
+  const copyBtn = $('[data-copy]');
+  copyBtn.addEventListener('click', async () => {
+    const btn = copyBtn; // e.currentTarget
     try {
       await navigator.clipboard.writeText(address);
       btn.textContent = 'Adresse copiée ✓';
@@ -55,11 +67,11 @@ export function createReceiveScreen(root, { onNewAddress }) {
       show(e);
     } catch (ex) {
       err.hidden = false;
-      err.textContent = ex?.message || String(ex);
+      err.textContent = errorMessage(ex);
     }
   });
 
-  function show(entry) {
+  function show(entry: ShownEntry): void {
     if (entry.address !== address) $('[data-address]').classList.remove('fresh');
     address = entry.address;
     $('[data-net]').textContent = `Adresse de réception n° ${entry.index} · ${networkId}`;

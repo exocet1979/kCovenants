@@ -4,7 +4,7 @@ import { renderShell } from './ui/shell.js';
 import { createNodeScreen } from './ui/node-screen.js';
 import { createWalletFlow } from './ui/create-wallet.js';
 import { createImportFlow } from './ui/import-wallet.js';
-import { createReceiveScreen } from './ui/receive.js';
+import { createReceiveScreen } from './ui/receive.ts';
 import { createMenu } from './ui/menu.js';
 import { initTheme } from './ui/theme.ts';
 import { createSendScreen } from './ui/send.js';
