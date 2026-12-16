@@ -305,7 +305,29 @@ export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreate
   // Solde sur une seule ligne : si montant + unité dépassent la largeur de la carte,
   // la taille du texte est réduite juste assez (jamais sous 22 px).
   const balanceEl = $('#balance');
+  const amountEl = $('#balance-amount');
+  // Solde masqué (voir plus bas) : déclaré ici car l'ajustement de taille en dépend.
+  const MASK = '••••••';
+  let hidden = balanceHidden;
+  let amountText = '—';
+  // Masqué, la taille est calculée sur le vrai montant, pas sur les points : la ligne garde
+  // exactement la même hauteur et rien ne bouge en dessous quand on masque ou affiche.
+  // Le vrai montant n'est posé que le temps de la mesure (synchrone, jamais peint).
   function fitBalance(): void {
+    const shown = amountEl.textContent;
+    const measureReal = hidden && amountText !== '—' && shown !== amountText;
+    if (measureReal) amountEl.textContent = amountText;
+    try {
+      fitCurrent();
+    } finally {
+      if (measureReal) {
+        amountEl.textContent = shown;
+        // Ces deux changements ne doivent pas relancer l'ajustement.
+        contentObserver.takeRecords();
+      }
+    }
+  }
+  function fitCurrent(): void {
     delete balanceEl.dataset.fit;
     balanceEl.style.removeProperty('--balance-fit');
     const avail = balanceEl.clientWidth;
@@ -323,16 +345,13 @@ export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreate
   const balanceCard = balanceEl.parentElement;
   if (!balanceCard) throw new TypeError('Carte du solde introuvable.');
   new ResizeObserver(() => fitBalance()).observe(balanceCard);
-  new MutationObserver(() => fitBalance()).observe(balanceEl, { childList: true, characterData: true, subtree: true });
+  const contentObserver = new MutationObserver(() => fitBalance());
+  contentObserver.observe(balanceEl, { childList: true, characterData: true, subtree: true });
   document.fonts?.ready.then(fitBalance);
 
   // Solde masqué : double-clic (ou Entrée / Espace au clavier) sur le montant pour basculer.
   // Seul l'affichage change ; la préférence est enregistrée par l'appelant.
-  const MASK = '••••••';
-  let hidden = balanceHidden;
-  let amountText = '—';
   function renderAmount(): void {
-    const amountEl = $('#balance-amount');
     const txt = hidden && amountText !== '—' ? MASK : amountText;
     if (amountEl.textContent !== txt) {
       amountEl.textContent = txt;
