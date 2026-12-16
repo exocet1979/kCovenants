@@ -1,6 +1,6 @@
 // Liste des wallets de l'appareil : changer de wallet actif, en ajouter un (création ou import), renommer.
 // Le changement ne déchiffre rien : il n'affiche que des données publiques (nom, adresse n° 0).
-import { listWallets, receiveAddress, renameWallet } from '../wallet/wallet.js';
+import { listWallets, receiveAddress, renameWallet } from '../wallet/wallet.ts';
 import { escapeHtml } from './status.ts';
 import { shortAddr } from './vault.js';
 

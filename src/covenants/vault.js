@@ -25,7 +25,7 @@ import { loadKaspa } from '../node/kaspa.ts';
 import { compileProgram, entrySigScript, placeholderSigScript, programAbi, checkImportedAbi, sourceVersion, COMPILER } from './program.js';
 import { continuationProgram, bytesToHex as hex } from './kcc1.ts';
 import { CONTRACT_SPECS } from './specs.ts';
-import { withKeys } from '../wallet/wallet.js';
+import { withKeys } from '../wallet/wallet.ts';
 import { SendError } from '../wallet/send.js';
 import { ownerPubkeyHex, OWNER } from './timelock.js';
 

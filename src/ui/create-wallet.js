@@ -4,7 +4,7 @@
 //
 // La phrase n'existe qu'en mémoire pendant ce parcours. Elle est retirée du DOM dès qu'on quitte l'étape 2,
 // et la variable est effacée à la fin ou à l'annulation. Elle n'est jamais copiée, journalisée ni stockée en clair.
-import { generateMnemonic, createWallet, listWallets, DERIVATION_PATH } from '../wallet/wallet.js';
+import { generateMnemonic, createWallet, listWallets, DERIVATION_PATH } from '../wallet/wallet.ts';
 import { escapeHtml } from './status.ts';
 import { renderPasswordStep } from './password-step.js';
 

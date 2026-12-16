@@ -16,7 +16,7 @@ import { versionOf, LATEST_VERSION, CID_VERSION, covenantTx, estimateCovenantFee
 import { loadKaspa } from '../node/kaspa.ts';
 import { compileProgram, entrySigScript, placeholderSigScript, programAbi, checkImportedAbi, sourceVersion } from './program.js';
 import { CONTRACT_SPECS } from './specs.ts';
-import { withKeys } from '../wallet/wallet.js';
+import { withKeys } from '../wallet/wallet.ts';
 import { SendError, validateRecipient } from '../wallet/send.js';
 import { formatKas, unitFor } from '../wallet/balance.ts';
 import { ownerPubkeyHex, OWNER } from './timelock.js';

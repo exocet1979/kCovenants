@@ -19,7 +19,7 @@ import { versionOf, LATEST_VERSION, CID_VERSION, covenantTx, estimateCovenantFee
 import { loadKaspa } from '../node/kaspa.ts';
 import { compileProgram, entrySigScript, placeholderSigScript as placeholderFor, programAbi, COMPILER } from './program.js';
 import { CONTRACT_SPECS } from './specs.ts';
-import { withKeys } from '../wallet/wallet.js';
+import { withKeys } from '../wallet/wallet.ts';
 import { SendError } from '../wallet/send.js';
 
 export const TIMELOCK_SOURCES = Object.freeze({ 1: source, 2: sourceCid });

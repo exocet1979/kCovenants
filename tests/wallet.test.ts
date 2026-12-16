@@ -5,7 +5,7 @@ import {
   createWallet, loadWallet, listWallets, setActiveWallet, renameWallet, deleteWallet, checkPassword,
   previewImport, receiveAddress, withKeys, withReceiveKey, normalizePhrase, isValidMnemonic, generateMnemonic,
   MAX_WALLETS, DERIVATION_PATH,
-} from '../src/wallet/wallet.js';
+} from '../src/wallet/wallet.ts';
 import { encryptSecret } from '../src/wallet/vault-crypto.ts';
 import { TEST_PHRASE, TEST_PASSWORD, NETWORK, GOLDEN, resetStorage } from './helpers/fixtures.ts';
 

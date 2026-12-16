@@ -10,7 +10,7 @@
 // l'utilisateur doit revoir le récapitulatif.
 
 import { loadKaspa } from '../node/kaspa.ts';
-import { withKeys } from './wallet.js';
+import { withKeys } from './wallet.ts';
 import { SOMPI_PER_KAS } from './balance.ts';
 import { buildGenesis } from '../covenants/kip20.js';
 
