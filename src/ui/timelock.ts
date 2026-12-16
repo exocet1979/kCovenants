@@ -15,7 +15,7 @@ import type { CovenantContext } from './context.ts';
 import type { PreparedSend, SendConnection, SendResult } from '../wallet/send.ts';
 import type { BuiltTimeLock, TimeLockRef, UnlockPlan } from '../covenants/timelock.ts';
 import type { UtxoEntry } from '../covenants/kip20.ts';
-import { errorMessage, prop } from '../util/json.ts';
+import { errorMessage, hasFields, prop } from '../util/json.ts';
 
 /** Fiche d'un time-lock dans le registre local (données publiques uniquement). */
 export interface StoredLock extends TimeLockRef {
@@ -25,7 +25,14 @@ export interface StoredLock extends TimeLockRef {
   readonly status?: string;
   readonly fundTxId?: string;
   readonly unlockTxId?: string;
-  readonly covenantId?: string;
+  readonly covenantId?: string | null;
+}
+
+/** Fiche lue dans le registre local (donnée non vérifiée) : true si elle a les champs d'un time-lock, du bon type. */
+export function isStoredLock(v: unknown): v is StoredLock {
+  return hasFields(v, { address: 'string', unlockAt: 'number', ownerPubkey: 'string' },
+    { version: 'number', amount: 'string', createdAt: 'number', status: 'string', fundTxId: 'string', unlockTxId: 'string' },
+    { covenantId: 'string' });
 }
 
 /** Événement transmis à l'app après un dépôt (sent + plan) ou un déblocage (unlocked). */

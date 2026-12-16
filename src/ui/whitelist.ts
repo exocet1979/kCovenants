@@ -20,7 +20,7 @@ import type { PreparedSend, SendConnection, SendResult } from '../wallet/send.ts
 import type { WhitelistParams, WhitelistPlan, WhitelistRef, WhitelistState } from '../covenants/whitelist.ts';
 import type { VaultRole } from '../covenants/vault.ts';
 import type { CompiledProgram } from '../covenants/program.ts';
-import { errorMessage, prop } from '../util/json.ts';
+import { errorMessage, hasFields, isArray, prop } from '../util/json.ts';
 
 /** Fiche d'une liste blanche dans le registre local (données publiques uniquement). */
 export interface StoredWhitelist extends WhitelistRef {
@@ -34,9 +34,22 @@ export interface StoredWhitelist extends WhitelistRef {
   readonly imported?: boolean;
   readonly status?: string;
   readonly fundTxId?: string;
-  readonly covenantId?: string;
+  readonly covenantId?: string | null;
   readonly lastTxId?: string;
-  readonly lastOp?: WhitelistPlan['op'];
+  /** Dernière opération envoyée depuis cet appareil (pay, recover). */
+  readonly lastOp?: string;
+}
+
+/** Fiche lue dans le registre local (donnée non vérifiée) : true si elle a les champs d'une liste blanche, du bon type. */
+export function isStoredWhitelist(v: unknown): v is StoredWhitelist {
+  const role = prop(v, 'role');
+  const allowed = prop(v, 'allowed');
+  return hasFields(v,
+    { address: 'string', ownerPubkey: 'string', recoveryPubkey: 'string', maxFee: 'amount' },
+    { version: 'number', kind: 'string', recoveryAddress: 'string', amount: 'string', createdAt: 'number', imported: 'boolean', status: 'string', fundTxId: 'string', lastTxId: 'string', lastOp: 'string' },
+    { covenantId: 'string' })
+    && isArray(allowed) && allowed.every((d) => hasFields(d, { address: 'string', spk: 'string', label: 'string' }))
+    && (role == null || role === 'owner' || role === 'recovery');
 }
 
 /** Événement transmis à l'app : dépôt (sent + plan PreparedSend), opération (whitelistOp + txid + plan) ou import ({}). */

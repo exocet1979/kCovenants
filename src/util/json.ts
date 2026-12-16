@@ -12,6 +12,28 @@ export const prop = (v: unknown, key: string): unknown => (isRecord(v) ? v[key] 
 
 export const isArray = (v: unknown): v is readonly unknown[] => Array.isArray(v);
 
+/** Type attendu d'un champ : celui de `typeof`, ou « amount » (montant en sompi : texte ou bigint). */
+export type FieldKind = 'string' | 'number' | 'boolean' | 'amount';
+
+const isKind = (x: unknown, kind: FieldKind): boolean => (kind === 'amount' ? typeof x === 'string' || typeof x === 'bigint' : typeof x === kind);
+
+/**
+ * Objet dont chaque champ de `required` a le type indiqué, chaque champ de `optional` est absent (undefined)
+ * ou du type indiqué, et chaque champ de `nullable` est absent, null ou du type indiqué.
+ */
+export function hasFields(
+  v: unknown,
+  required: Readonly<Record<string, FieldKind>>,
+  optional: Readonly<Record<string, FieldKind>> = {},
+  nullable: Readonly<Record<string, FieldKind>> = {},
+): boolean {
+  if (!isRecord(v)) return false;
+  for (const [k, kind] of Object.entries(required)) if (!isKind(v[k], kind)) return false;
+  for (const [k, kind] of Object.entries(optional)) if (v[k] !== undefined && !isKind(v[k], kind)) return false;
+  for (const [k, kind] of Object.entries(nullable)) if (v[k] != null && !isKind(v[k], kind)) return false;
+  return true;
+}
+
 /** `JSON.parse`, dont le résultat (non typé) doit être vérifié avant usage. */
 export const parseJson = (text: string): unknown => JSON.parse(text);
 

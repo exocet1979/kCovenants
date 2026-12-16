@@ -18,6 +18,9 @@ export type HistoryItem = TxSummary | LocalTxSummary;
 /** none : pas de wallet ; local : indexeur désactivé ; loading / ok / error : lecture de l'indexeur. */
 export type HistoryStatus = 'none' | 'local' | 'loading' | 'ok' | 'error';
 
+/** Événement `change` du service d'historique : un CustomEvent dont le détail est l'état. */
+export class HistoryEvent extends CustomEvent<HistoryState> {}
+
 export interface HistoryState {
   status: HistoryStatus;
   items: HistoryItem[];
@@ -77,7 +80,7 @@ export class HistoryService extends EventTarget {
 
   _set(patch: Partial<HistoryState>): void {
     this.state = { ...this.state, ...patch };
-    this.dispatchEvent(new CustomEvent('change', { detail: this.state }));
+    this.dispatchEvent(new HistoryEvent('change', { detail: this.state }));
   }
 
   configure({ networkId, walletKey, addresses, useIndexer }: {

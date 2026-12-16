@@ -20,7 +20,7 @@ import type { CovenantContext } from './context.ts';
 import type { PreparedSend, SendConnection, SendResult } from '../wallet/send.ts';
 import type { DeadmanParams, DeadmanPlan, DeadmanRef, DeadmanRole, DeadmanState } from '../covenants/deadman.ts';
 import type { CompiledProgram } from '../covenants/program.ts';
-import { errorMessage, prop } from '../util/json.ts';
+import { errorMessage, hasFields, prop } from '../util/json.ts';
 
 /** Fiche d'un dead man switch dans le registre local (données publiques uniquement). */
 export interface StoredDeadman extends DeadmanRef {
@@ -34,11 +34,22 @@ export interface StoredDeadman extends DeadmanRef {
   readonly imported?: boolean;
   readonly status?: string;
   readonly fundTxId?: string;
-  readonly covenantId?: string;
+  readonly covenantId?: string | null;
   readonly lastTxId?: string;
-  readonly lastOp?: DeadmanPlan['op'];
+  /** Dernière opération envoyée depuis cet appareil (checkin, withdraw, claim). */
+  readonly lastOp?: string;
   /** Date (ms) du dernier signe de vie envoyé depuis cet appareil. */
   readonly lastCheckin?: number;
+}
+
+/** Fiche lue dans le registre local (donnée non vérifiée) : true si elle a les champs d'un dead man switch, du bon type. */
+export function isStoredDeadman(v: unknown): v is StoredDeadman {
+  const role = prop(v, 'role');
+  return hasFields(v,
+    { address: 'string', ownerPubkey: 'string', heirPubkey: 'string', inactivityDaa: 'number' },
+    { version: 'number', kind: 'string', heirAddress: 'string', amount: 'string', createdAt: 'number', imported: 'boolean', status: 'string', fundTxId: 'string', lastTxId: 'string', lastOp: 'string', lastCheckin: 'number' },
+    { covenantId: 'string' })
+    && (role == null || role === 'owner' || role === 'heir');
 }
 
 /** Événement transmis à l'app : dépôt (sent + plan PreparedSend), opération (deadmanOp + txid + plan) ou import ({}). */

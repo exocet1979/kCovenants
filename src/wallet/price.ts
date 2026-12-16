@@ -24,6 +24,9 @@ export interface KasPrice {
 }
 
 /** État du suivi : dernière valeur connue (null avant la première), dernière erreur. */
+/** Événement `change` du cours : un CustomEvent dont le détail est l'état. */
+export class PriceEvent extends CustomEvent<PriceState> {}
+
 export interface PriceState {
   usd: number | null;
   source: string | null;
@@ -112,7 +115,7 @@ export class PriceFeed extends EventTarget {
     } catch (e) {
       this.state = { ...this.state, error: errorMessage(e) };
     }
-    this.dispatchEvent(new CustomEvent('change', { detail: this.state }));
+    this.dispatchEvent(new PriceEvent('change', { detail: this.state }));
   }
 }
 

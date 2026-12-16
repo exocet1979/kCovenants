@@ -13,7 +13,7 @@ import { el as find, all, closest, text } from './dom.ts';
 import type { ElementClass } from './dom.ts';
 
 /** Ligne d'un covenant à état : vault, limite, liste blanche, dead man switch. */
-interface StateRow<K extends 'vault' | 'limit' | 'whitelist' | 'deadman'> {
+export interface StateRow<K extends 'vault' | 'limit' | 'whitelist' | 'deadman'> {
   readonly kind: K;
   readonly address: string;
   /** Montant sous covenant (sompi), null si inconnu. */

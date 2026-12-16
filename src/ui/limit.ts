@@ -22,7 +22,7 @@ import type { PreparedSend, SendConnection, SendResult } from '../wallet/send.ts
 import type { LimitParams, LimitPlan, LimitRef, LimitState } from '../covenants/limit.ts';
 import type { VaultRole } from '../covenants/vault.ts';
 import type { CompiledProgram } from '../covenants/program.ts';
-import { errorMessage, prop } from '../util/json.ts';
+import { errorMessage, hasFields, prop } from '../util/json.ts';
 
 /** Fiche d'une limite de dépense dans le registre local (données publiques uniquement). */
 export interface StoredLimit extends LimitRef {
@@ -36,9 +36,20 @@ export interface StoredLimit extends LimitRef {
   readonly imported?: boolean;
   readonly status?: string;
   readonly fundTxId?: string;
-  readonly covenantId?: string;
+  readonly covenantId?: string | null;
   readonly lastTxId?: string;
-  readonly lastOp?: LimitPlan['op'];
+  /** Dernière opération envoyée depuis cet appareil (withdraw, recover). */
+  readonly lastOp?: string;
+}
+
+/** Fiche lue dans le registre local (donnée non vérifiée) : true si elle a les champs d'une limite, du bon type. */
+export function isStoredLimit(v: unknown): v is StoredLimit {
+  const role = prop(v, 'role');
+  return hasFields(v,
+    { address: 'string', ownerPubkey: 'string', recoveryPubkey: 'string', maxPerPeriod: 'amount', periodDaa: 'number' },
+    { version: 'number', kind: 'string', recoveryAddress: 'string', amount: 'string', createdAt: 'number', imported: 'boolean', status: 'string', fundTxId: 'string', lastTxId: 'string', lastOp: 'string' },
+    { covenantId: 'string' })
+    && (role == null || role === 'owner' || role === 'recovery');
 }
 
 /** Événement transmis à l'app : dépôt (sent + plan PreparedSend), opération (limitOp + txid + plan) ou import ({}). */
