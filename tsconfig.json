@@ -1,0 +1,30 @@
+{
+  // Migration progressive JS → TS : les fichiers .js restants sont acceptés (allowJs) sans être vérifiés
+  // (checkJs: false) ; chaque fichier migré en .ts est vérifié en mode strict complet.
+  // Pas d'émission : Vite (navigateur) et Node (tests, « type stripping ») exécutent directement les .ts.
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "types": ["vite/client"],
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
+    "isolatedModules": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+
+    "strict": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitOverride": true,
+    "useUnknownInCatchVariables": true,
+    "forceConsistentCasingInFileNames": true
+  },
+  "include": ["src"],
+  "exclude": ["node_modules", "dist", ".claude", "vendor", "tools"]
+}

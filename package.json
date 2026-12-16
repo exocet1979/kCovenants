@@ -7,9 +7,16 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.json",
+    "check:strict": "node tools/check-ts-strict.mjs",
+    "test:unit": "node --import ./tests/setup/register.mjs --test \"tests/**/*.test.ts\"",
+    "test:kcc": "node tools/kcc-conformance.mjs",
+    "test": "npm run typecheck && npm run check:strict && npm run test:unit && npm run test:kcc && npm run build"
   },
   "devDependencies": {
+    "@types/node": "^24.19.5",
+    "typescript": "^5.9.3",
     "vite": "^8.4.2"
   }
 }

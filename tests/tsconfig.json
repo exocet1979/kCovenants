@@ -1,0 +1,6 @@
+{
+  // Tests exécutés par Node (node:test) : mêmes règles strictes, avec les types de Node en plus.
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "types": ["vite/client", "node"] },
+  "include": ["./**/*", "../src"]
+}
