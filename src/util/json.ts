@@ -42,3 +42,13 @@ export function errorMessage(err: unknown): string {
 
 /** Détail d'un événement (CustomEvent), non typé : à vérifier avant usage. */
 export const eventDetail = (e: Event): unknown => (e instanceof CustomEvent ? e.detail : undefined);
+
+/**
+ * Argument de `new Date(v)` pour une valeur non typée, avec la conversion que fait le constructeur : chaîne, nombre
+ * et Date tels quels ; objet (tableau compris) par sa forme texte ; null, undefined et booléen par Number().
+ */
+export function dateArg(v: unknown): string | number | Date {
+  if (typeof v === 'string' || typeof v === 'number' || v instanceof Date) return v;
+  if (typeof v === 'object' && v !== null) return String(v);
+  return Number(v);
+}

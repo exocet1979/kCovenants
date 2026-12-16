@@ -2,6 +2,17 @@
 // historique via indexeur et suppression du wallet de l'appareil.
 import { escapeHtml } from './status.ts';
 import { getThemePref, setThemePref } from './theme.ts';
+import { el as find } from './dom.ts';
+import type { ElementClass } from './dom.ts';
+import type { WalletView } from '../wallet/wallet.ts';
+import { dateArg } from '../util/json.ts';
+
+export interface Menu {
+  open(): void;
+  mountNode(node: Node): void;
+  setIndexer(enabled: boolean, host: string | null | undefined): void;
+  setWallet(wallet: WalletView | null, count?: number): void;
+}
 
 const ICO = {
   wallets: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M16 12.5h2M3 10h18"/></svg>',
@@ -10,7 +21,12 @@ const ICO = {
   trash: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>',
 };
 
-export function createMenu(root, { onShow, onOpenWallets, onDeleteWallet, onToggleIndexer }) {
+export function createMenu(root: HTMLElement, { onShow, onOpenWallets, onDeleteWallet, onToggleIndexer }: {
+  onShow?: () => void;
+  onOpenWallets: () => void;
+  onDeleteWallet: () => void;
+  onToggleIndexer: (enabled: boolean) => void;
+}): Menu {
   const el = document.createElement('div');
   el.className = 'drawer-panel';
   el.innerHTML = `
@@ -60,42 +76,49 @@ export function createMenu(root, { onShow, onOpenWallets, onDeleteWallet, onTogg
       </section>
   `;
   root.appendChild(el);
-  const $ = (s) => el.querySelector(s);
+  function $(s: string): HTMLElement;
+  function $<T extends Element>(s: string, type: ElementClass<T>): T;
+  function $(s: string, type: ElementClass<Element> = HTMLElement): Element { return find(el, s, type); }
+  const typed = (): HTMLInputElement => $('[data-typed]', HTMLInputElement);
+  const doBtn = (): HTMLButtonElement => $('[data-do]', HTMLButtonElement);
+  const indexer = (): HTMLInputElement => $('[data-indexer]', HTMLInputElement);
 
-  const resetConfirm = () => { $('[data-confirm]').hidden = true; $('[data-typed]').value = ''; $('[data-do]').disabled = true; };
+  const resetConfirm = () => { $('[data-confirm]').hidden = true; typed().value = ''; doBtn().disabled = true; };
   $('[data-wallets]').addEventListener('click', () => onOpenWallets());
   $('[data-delete]').addEventListener('click', () => {
     $('[data-confirm]').hidden = false;
     $('[data-confirm]').scrollIntoView({ behavior: 'smooth', block: 'center' });
-    $('[data-typed]').focus({ preventScroll: true });
+    typed().focus({ preventScroll: true });
   });
   $('[data-cancel]').addEventListener('click', resetConfirm);
-  $('[data-typed]').addEventListener('input', (e) => { $('[data-do]').disabled = e.target.value !== 'SUPPRIMER'; });
-  $('[data-do]').addEventListener('click', () => { resetConfirm(); onDeleteWallet(); });
-  $('[data-indexer]').addEventListener('change', (e) => onToggleIndexer(e.target.checked));
+  // e.target : le champ lui-même (écouteur posé directement dessus).
+  typed().addEventListener('input', () => { doBtn().disabled = typed().value !== 'SUPPRIMER'; });
+  doBtn().addEventListener('click', () => { resetConfirm(); onDeleteWallet(); });
+  indexer().addEventListener('change', () => onToggleIndexer(indexer().checked));
 
   const themeInput = el.querySelector(`input[name="theme"][value="${getThemePref()}"]`);
-  if (themeInput) themeInput.checked = true;
-  el.addEventListener('change', (e) => { if (e.target.name === 'theme') setThemePref(e.target.value); });
+  if (themeInput instanceof HTMLInputElement) themeInput.checked = true;
+  // Seuls les boutons radio du thème portent name="theme".
+  el.addEventListener('change', (e) => { if (e.target instanceof HTMLInputElement && e.target.name === 'theme') setThemePref(e.target.value); });
 
   return {
     open() { onShow?.(); },
     /** Place la carte d'état du nœud (rendue par la coquille) sous la carte du wallet. */
-    mountNode(node) { $('[data-node-slot]').replaceWith(node); },
-    setIndexer(enabled, host) {
-      $('[data-indexer]').checked = enabled;
+    mountNode(node: Node) { $('[data-node-slot]').replaceWith(node); },
+    setIndexer(enabled: boolean, host: string | null | undefined) {
+      indexer().checked = enabled;
       $('[data-indexer-hint]').textContent = enabled
         ? `Votre adresse est envoyée à ${host ?? 'l’indexeur'} pour lire l’historique complet.`
         : 'Désactivé : seuls les envois faits depuis cette app sont listés.';
     },
-    setWallet(wallet, count = wallet ? 1 : 0) {
+    setWallet(wallet: WalletView | null, count = wallet ? 1 : 0) {
       $('[data-danger-group]').hidden = !wallet;
       $('[data-danger-title]').hidden = !wallet;
       if (!wallet) resetConfirm();
-      $('[data-del-name]').textContent = wallet?.name ?? '';
+      $('[data-del-name]').textContent = String(wallet?.name ?? '');
       $('[data-wallets-count]').textContent = count ? `${count} sur cet appareil` : 'Aucun';
       $('[data-wallet]').innerHTML = wallet
-        ? `<span class="muted small">Wallet actif</span><strong>${escapeHtml(wallet.name)}</strong><span class="muted small">Créé le ${new Date(wallet.createdAt).toLocaleDateString('fr-FR')}</span>`
+        ? `<span class="muted small">Wallet actif</span><strong>${escapeHtml(wallet.name)}</strong><span class="muted small">Créé le ${new Date(dateArg(wallet.createdAt)).toLocaleDateString('fr-FR')}</span>`
         : '<span class="muted">Aucun wallet sur cet appareil</span>';
     },
   };

@@ -5,7 +5,7 @@ import { createNodeScreen } from './ui/node-screen.js';
 import { createWalletFlow } from './ui/create-wallet.js';
 import { createImportFlow } from './ui/import-wallet.js';
 import { createReceiveScreen } from './ui/receive.ts';
-import { createMenu } from './ui/menu.js';
+import { createMenu } from './ui/menu.ts';
 import { initTheme } from './ui/theme.ts';
 import { createSendScreen } from './ui/send.js';
 import { loadSettings, saveSettings } from './settings.ts';
