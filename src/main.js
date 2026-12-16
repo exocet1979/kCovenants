@@ -2,7 +2,7 @@ import './styles.css';
 import { NodeConnection, NETWORKS, Status } from './node/connection.ts';
 import { renderShell } from './ui/shell.js';
 import { createNodeScreen } from './ui/node-screen.ts';
-import { createWalletFlow } from './ui/create-wallet.js';
+import { createWalletFlow } from './ui/create-wallet.ts';
 import { createImportFlow } from './ui/import-wallet.js';
 import { createReceiveScreen } from './ui/receive.ts';
 import { createMenu } from './ui/menu.ts';

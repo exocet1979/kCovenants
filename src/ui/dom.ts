@@ -18,3 +18,8 @@ export function control<T extends Element>(form: HTMLFormElement, name: string, 
   if (!(e instanceof type)) throw new TypeError(`Champ ${name} introuvable ou inattendu.`);
   return e;
 }
+
+/** `[...root.querySelectorAll(selector)]`, limité aux éléments du type attendu (tous, pour les sélecteurs des écrans). */
+export function all<T extends Element>(root: ParentNode, selector: string, type: ElementClass<T>): T[] {
+  return [...root.querySelectorAll(selector)].filter((e): e is T => e instanceof type);
+}

@@ -7,10 +7,19 @@
 import { generateMnemonic, createWallet, listWallets, DERIVATION_PATH } from '../wallet/wallet.ts';
 import { escapeHtml } from './status.ts';
 import { renderPasswordStep } from './password-step.ts';
+import { el as find, all } from './dom.ts';
+import { errorMessage } from '../util/json.ts';
+
+/** Wallet créé (vue publique, sans le coffre chiffré). */
+export type CreatedWallet = Awaited<ReturnType<typeof createWallet>>;
+
+export interface WalletFlow {
+  open(): void;
+}
 
 const WORD_COUNT = 24;
 
-export function createWalletFlow(root, { onCreated }) {
+export function createWalletFlow(root: HTMLElement, { onCreated }: { onCreated: (wallet: CreatedWallet) => void }): WalletFlow {
   const el = document.createElement('div');
   el.className = 'sheet';
   el.hidden = true;
@@ -31,18 +40,22 @@ export function createWalletFlow(root, { onCreated }) {
   `;
   root.appendChild(el);
 
-  const body = el.querySelector('[data-body]');
-  const steps = [...el.querySelectorAll('.stepper li')];
+  const body = find(el, '[data-body]', HTMLElement);
+  const steps = all(el, '.stepper li', HTMLElement);
 
   // État du parcours (en mémoire uniquement).
-  let phrase = null;
-  let words = null;
-  let quiz = null;
-  let password = null;
+  let phrase: string | null = null;
+  let words: string[] | null = null;
+  let quiz: number[] | null = null;
+  let password: string | null = null;
   let step = 0;
   let busy = false;
 
-  function wipe() {
+  // Posés par les étapes précédentes avant d'être lus (mots : étape 1, quiz : passage à l'étape 3).
+  const wordsOf = (): string[] => { if (!words) throw new TypeError("Cannot read properties of null (reading 'map')"); return words; };
+  const quizOf = (): number[] => { if (!quiz) throw new TypeError("Cannot read properties of null (reading 'map')"); return quiz; };
+
+  function wipe(): void {
     phrase = null;
     words = null;
     quiz = null;
@@ -50,21 +63,21 @@ export function createWalletFlow(root, { onCreated }) {
     body.innerHTML = '';
   }
 
-  function close() {
+  function close(): void {
     if (busy) return;
     wipe();
     el.hidden = true;
   }
 
-  function go(n) {
+  function go(n: number): void {
     step = n;
     steps.forEach((li, i) => { li.dataset.state = i < n ? 'done' : i === n ? 'current' : ''; });
     body.innerHTML = '';
     [renderIntro, renderPhrase, renderQuiz, renderPassword, renderConfirm][n]();
-    el.querySelector('.sheet-panel').scrollTop = 0;
+    find(el, '.sheet-panel', HTMLElement).scrollTop = 0;
   }
 
-  el.querySelector('[data-back]').addEventListener('click', () => {
+  find(el, '[data-back]', HTMLElement).addEventListener('click', () => {
     if (busy) return;
     if (step === 0 || step === 1) {
       if (step === 1 && !confirm('Annuler la création ? La phrase affichée sera abandonnée.')) return;
@@ -76,7 +89,7 @@ export function createWalletFlow(root, { onCreated }) {
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !el.hidden && step === 0) close(); });
 
   // --- 1. Avertissements ---------------------------------------------------
-  function renderIntro() {
+  function renderIntro(): void {
     body.innerHTML = `
       <section class="card prose">
         <h2>Avant de commencer</h2>
@@ -90,16 +103,17 @@ export function createWalletFlow(root, { onCreated }) {
       </section>
       <button class="btn btn-primary btn-block" data-next disabled>Générer ma phrase</button>
     `;
-    const boxes = [...body.querySelectorAll('input[type="checkbox"]')];
-    const next = body.querySelector('[data-next]');
+    const boxes = all(body, 'input[type="checkbox"]', HTMLInputElement);
+    const next = find(body, '[data-next]', HTMLButtonElement);
     boxes.forEach((b) => b.addEventListener('change', () => { next.disabled = !boxes.every((x) => x.checked); }));
     next.addEventListener('click', async () => {
       next.disabled = true;
       next.textContent = 'Génération…';
       try {
         if (!phrase) {
-          phrase = await generateMnemonic(WORD_COUNT);
-          words = phrase.split(' ');
+          const generated = await generateMnemonic(WORD_COUNT);
+          phrase = generated;
+          words = generated.split(' ');
         }
         go(1);
       } catch (err) {
@@ -111,7 +125,7 @@ export function createWalletFlow(root, { onCreated }) {
   }
 
   // --- 2. Phrase de récupération -------------------------------------------
-  function renderPhrase() {
+  function renderPhrase(): void {
     body.innerHTML = `
       <section class="card prose">
         <h2>Votre phrase de récupération</h2>
@@ -128,16 +142,16 @@ export function createWalletFlow(root, { onCreated }) {
       </section>
       <button class="btn btn-primary btn-block" data-next disabled>Continuer</button>
     `;
-    const box = body.querySelector('[data-seed]');
-    const grid = body.querySelector('[data-grid]');
-    const hideBtn = body.querySelector('[data-hide]');
-    const ack = body.querySelector('[data-ack]');
-    const next = body.querySelector('[data-next]');
+    const box = find(body, '[data-seed]', HTMLElement);
+    const grid = find(body, '[data-grid]', HTMLElement);
+    const hideBtn = find(body, '[data-hide]', HTMLElement);
+    const ack = find(body, '[data-ack]', HTMLInputElement);
+    const next = find(body, '[data-next]', HTMLButtonElement);
     let seen = false;
 
     const reveal = () => {
       // Les mots ne sont insérés dans le DOM qu'au moment de l'affichage.
-      grid.innerHTML = words.map((w) => `<li><span>${escapeHtml(w)}</span></li>`).join('');
+      grid.innerHTML = wordsOf().map((w) => `<li><span>${escapeHtml(w)}</span></li>`).join('');
       box.dataset.hidden = 'false';
       hideBtn.hidden = false;
       seen = true;
@@ -150,7 +164,7 @@ export function createWalletFlow(root, { onCreated }) {
     };
     const update = () => { next.disabled = !(seen && ack.checked); };
 
-    body.querySelector('[data-reveal]').addEventListener('click', reveal);
+    find(body, '[data-reveal]', HTMLElement).addEventListener('click', reveal);
     hideBtn.addEventListener('click', hide);
     ack.addEventListener('change', update);
     // Empêche la copie de la phrase depuis la grille.
@@ -159,20 +173,20 @@ export function createWalletFlow(root, { onCreated }) {
   }
 
   // --- 3. Vérification -----------------------------------------------------
-  function newQuiz() {
-    const idx = new Set();
+  function newQuiz(): void {
+    const idx = new Set<number>();
     const r = new Uint32Array(1);
     while (idx.size < 3) { crypto.getRandomValues(r); idx.add(r[0] % WORD_COUNT); }
     quiz = [...idx].sort((a, b) => a - b);
   }
 
-  function renderQuiz() {
+  function renderQuiz(): void {
     body.innerHTML = `
       <section class="card prose">
         <h2>Vérifiez votre sauvegarde</h2>
         <p>Saisissez les mots demandés, à partir de ce que vous avez écrit.</p>
         <form class="form" data-form autocomplete="off">
-          ${quiz.map((i) => `
+          ${quizOf().map((i) => `
             <label class="field">
               <span>Mot n° ${i + 1}</span>
               <input type="text" data-i="${i}" autocomplete="off" autocapitalize="off" spellcheck="false" required />
@@ -183,16 +197,16 @@ export function createWalletFlow(root, { onCreated }) {
         <button class="btn btn-ghost btn-sm" data-again type="button">Revoir la phrase</button>
       </section>
     `;
-    const form = body.querySelector('[data-form]');
-    const err = body.querySelector('[data-err]');
-    body.querySelector('[data-again]').addEventListener('click', () => go(1));
-    form.querySelector('input').focus();
+    const form = find(body, '[data-form]', HTMLFormElement);
+    const err = find(body, '[data-err]', HTMLElement);
+    find(body, '[data-again]', HTMLElement).addEventListener('click', () => go(1));
+    find(form, 'input', HTMLInputElement).focus();
     form.addEventListener('submit', (e) => {
       e.preventDefault();
-      const inputs = [...form.querySelectorAll('input[data-i]')];
+      const inputs = all(form, 'input[data-i]', HTMLInputElement);
       let ok = true;
       for (const input of inputs) {
-        const good = input.value.trim().toLowerCase() === words[Number(input.dataset.i)];
+        const good = input.value.trim().toLowerCase() === wordsOf()[Number(input.dataset.i)];
         input.classList.toggle('invalid', !good);
         ok &&= good;
       }
@@ -207,12 +221,12 @@ export function createWalletFlow(root, { onCreated }) {
   }
 
   // --- 4. Mot de passe -----------------------------------------------------
-  function renderPassword() {
+  function renderPassword(): void {
     renderPasswordStep(body, { onDone: (pw) => { password = pw; go(4); } });
   }
 
   // --- 5. Confirmation -----------------------------------------------------
-  function renderConfirm() {
+  function renderConfirm(): void {
     body.innerHTML = `
       <section class="card prose">
         <h2>Récapitulatif</h2>
@@ -231,20 +245,22 @@ export function createWalletFlow(root, { onCreated }) {
       </section>
       <button class="btn btn-primary btn-block" data-create disabled>Créer le wallet</button>
     `;
-    const ack = body.querySelector('[data-ack]');
-    const btn = body.querySelector('[data-create]');
-    const err = body.querySelector('[data-err]');
+    const ack = find(body, '[data-ack]', HTMLInputElement);
+    const btn = find(body, '[data-create]', HTMLButtonElement);
+    const err = find(body, '[data-err]', HTMLElement);
     ack.addEventListener('change', () => { btn.disabled = !ack.checked; });
     btn.addEventListener('click', async () => {
       busy = true;
       btn.disabled = true;
       btn.textContent = 'Chiffrement…';
       try {
+        // Posés aux étapes 1 et 4, avant que ce bouton existe.
+        if (phrase === null || password === null) throw new Error('Parcours de création incomplet.');
         const wallet = await createWallet({
           phrase,
           password,
           wordCount: WORD_COUNT,
-          name: body.querySelector('[data-name]').value.trim(),
+          name: find(body, '[data-name]', HTMLInputElement).value.trim(),
         });
         busy = false;
         wipe();
@@ -255,7 +271,7 @@ export function createWalletFlow(root, { onCreated }) {
         btn.disabled = false;
         btn.textContent = 'Créer le wallet';
         err.hidden = false;
-        err.textContent = e?.message || String(e);
+        err.textContent = errorMessage(e);
       }
     });
   }
@@ -270,9 +286,9 @@ export function createWalletFlow(root, { onCreated }) {
   };
 }
 
-function showError(body, err) {
+function showError(body: HTMLElement, err: unknown): void {
   const div = document.createElement('div');
   div.className = 'inline-error';
-  div.textContent = err?.message || String(err);
+  div.textContent = errorMessage(err);
   body.appendChild(div);
 }
