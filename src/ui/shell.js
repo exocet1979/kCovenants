@@ -3,7 +3,7 @@
 import { Status } from '../node/connection.ts';
 import { STATUS_META, formatInt, escapeHtml } from './status.ts';
 import { BalanceStatus, formatKas, unitFor } from '../wallet/balance.ts';
-import { formatUsd, formatUnitPrice, sompiToUsd } from '../wallet/price.js';
+import { formatUsd, formatUnitPrice, sompiToUsd } from '../wallet/price.ts';
 import kaspaMarkUrl from '../assets/kaspa-mark.svg?url';
 
 const ICONS = {

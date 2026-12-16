@@ -26,7 +26,7 @@ import { vaultState, daaToMs } from './covenants/vault.ts';
 import { networkTime } from './covenants/timelock.ts';
 import { formatKas, unitFor } from './wallet/balance.ts';
 import { BalanceTracker } from './wallet/balance.ts';
-import { PriceFeed } from './wallet/price.js';
+import { PriceFeed } from './wallet/price.ts';
 import { HistoryService } from './history/history.ts';
 import { recordSend } from './history/local.ts';
 import { indexerHost } from './history/indexer.ts';

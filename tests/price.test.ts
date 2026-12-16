@@ -1,7 +1,7 @@
 // Cours du KAS (src/wallet/price) : validation, sources dans l'ordre avec secours, suivi (fetch simulé), formats.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validPrice, fetchKasPrice, PriceFeed, formatUsd, formatUnitPrice, sompiToUsd } from '../src/wallet/price.js';
+import { validPrice, fetchKasPrice, PriceFeed, formatUsd, formatUnitPrice, sompiToUsd } from '../src/wallet/price.ts';
 
 /** fetch simulé : une réponse par URL appelée (dans l'ordre), et la liste des appels. */
 function fakeFetch(responses: (Response | Error)[]) {
