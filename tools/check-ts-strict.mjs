@@ -75,7 +75,9 @@ function isPartOfAccessName(node) {
   return p !== undefined && (ts.isTypePredicateNode(p) || ts.isTypeReferenceNode(p) || ts.isQualifiedName(p) || (ts.isPropertyAccessExpression(p) && p.name === node) || ts.isImportSpecifier(p) || ts.isImportClause(p)
     || ts.isNamespaceImport(p) || ts.isExportSpecifier(p) || (ts.isBindingElement(p) && p.propertyName === node)
     || ((ts.isVariableDeclaration(p) || ts.isParameter(p) || ts.isBindingElement(p) || ts.isPropertySignature(p) || ts.isPropertyDeclaration(p)
-      || ts.isFunctionDeclaration(p) || ts.isClassDeclaration(p) || ts.isMethodDeclaration(p)) && p.name === node));
+      || ts.isFunctionDeclaration(p) || ts.isClassDeclaration(p) || ts.isMethodDeclaration(p)
+      // Nom d'une déclaration de module (`declare global`, `declare module 'x'`) : pas une expression.
+      || ts.isModuleDeclaration(p)) && p.name === node));
 }
 
 if (problems.length) {
