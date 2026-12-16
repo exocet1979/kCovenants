@@ -5,7 +5,7 @@ import { prepareSend, executeSend, getFeeTiers, parseKasAmount, validateRecipien
 import { WrongPasswordError } from '../wallet/vault-crypto.ts';
 import { formatKas, unitFor } from '../wallet/balance.ts';
 import {
-  LIMIT_SOURCE, sourceOf, MIN_AMOUNT, buildLimit, newLimitParams, limitRecord, limitState, roleOf, planWithdraw, planRecover,
+  LIMIT_SOURCE, sourceOf, MIN_AMOUNT, MIN_MAX_PER_PERIOD, buildLimit, newLimitParams, limitRecord, limitState, roleOf, planWithdraw, planRecover,
   executeWithWallet, backupJson, importBackup,
 } from '../covenants/limit.ts';
 import { daaToMs } from '../covenants/vault.ts';
@@ -162,7 +162,7 @@ export function createLimitUI(root: HTMLElement, { connection, getContext, onCha
         <label class="field">
           <span>Plafond par période (${unit()})</span>
           <input name="max" inputmode="decimal" placeholder="0" value="${escapeHtml(d.max)}" required />
-          <small class="muted">Montant maximum qui peut sortir par période, frais compris (0,2 minimum).</small>
+          <small class="muted">Montant maximum qui peut sortir par période, frais compris (0,25 minimum : le destinataire doit recevoir au moins 0,2 KAS).</small>
           <small class="field-error" data-err-max hidden></small>
         </label>
         <div class="field">
@@ -209,7 +209,7 @@ export function createLimitUI(root: HTMLElement, { connection, getContext, onCha
       // parseKasAmount ne lève que des SendError (message toujours présent).
       try { amount = parseKasAmount(amountField().value); } catch (ex) { fail('[data-err-amount]', String(prop(ex, 'message'))); return; }
       try { max = parseKasAmount(maxField().value); } catch (ex) { fail('[data-err-max]', String(prop(ex, 'message'))); return; }
-      if (max < MIN_AMOUNT) { fail('[data-err-max]', 'Le plafond doit être d’au moins 0,2 KAS.'); return; }
+      if (max < MIN_MAX_PER_PERIOD) { fail('[data-err-max]', 'Le plafond doit être d’au moins 0,25 KAS : un retrait doit laisser au moins 0,2 KAS au destinataire, frais compris.'); return; }
       if (max >= amount) { fail('[data-err-max]', 'Le plafond doit être inférieur au montant placé, sinon la limite ne protège rien.'); return; }
       if (amount - max > 0n && amount - max < MIN_AMOUNT) { fail('[data-err-amount]', 'Placez au moins 0,2 KAS de plus que le plafond.'); return; }
       if (!current.recovery) { fail('[data-err-recovery]', 'Indiquez l’adresse du wallet de récupération.'); return; }

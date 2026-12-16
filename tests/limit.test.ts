@@ -74,6 +74,11 @@ test('paramètres et compilation', async () => {
   assert.deepEqual(await L.newLimitParams(wallet, { recoveryAddress: FOREIGN, maxKas: '1', periodMs: 3_600_000 }, NETWORK), PARAMS);
   await assert.rejects(L.newLimitParams(wallet, { recoveryAddress: GOLDEN.receive[0], maxKas: '1', periodMs: 3_600_000 }, NETWORK), isSendError('recovery'));
   await assert.rejects(L.newLimitParams(wallet, { recoveryAddress: FOREIGN, maxKas: '0,1', periodMs: 3_600_000 }, NETWORK), isSendError('max'));
+  // Plafond minimum à la création : 0,25 KAS (0,2 KAS ne permettait aucun retrait, frais compris).
+  for (const maxKas of ['0,2', '0,24999999']) {
+    await assert.rejects(L.newLimitParams(wallet, { recoveryAddress: FOREIGN, maxKas, periodMs: 3_600_000 }, NETWORK), msgIs(/au moins 0,25 KAS/, 'max'));
+  }
+  assert.equal((await L.newLimitParams(wallet, { recoveryAddress: FOREIGN, maxKas: '0,25', periodMs: 3_600_000 }, NETWORK)).maxPerPeriod, '25000000');
   await assert.rejects(L.newLimitParams(wallet, { recoveryAddress: FOREIGN, maxKas: 'x', periodMs: 3_600_000 }, NETWORK), isSendError('amount'));
   await assert.rejects(L.newLimitParams(wallet, { recoveryAddress: FOREIGN, maxKas: '1', periodMs: 0 }, NETWORK), isSendError('period'));
   await assert.rejects(L.buildLimit({ ...PARAMS, maxPerPeriod: String(Number.MAX_SAFE_INTEGER + 2) }, NETWORK), msgIs(/trop élevé/, 'max'));
@@ -152,6 +157,26 @@ test('retrait : transitions interdites', async () => {
   e.rpc.list = [{ ...(await utxo(9, 20_000_000n, G[2].address)), blockDaaScore: 1n }];
   await assert.rejects(L.planRecover(base), msgIs(/insuffisant pour couvrir les frais/));
   await assert.rejects(L.planWithdraw({ ...base, connection: { isReady: false, rpc: e.rpc }, amount: 1n }), /Aucun nœud connecté/);
+});
+
+test('plafond minimum : le plafond entier se retire, avec 0,2 KAS au moins pour le destinataire', async () => {
+  const e = await env(2);
+  const limitWith = async (max: bigint) => {
+    const params = { ...PARAMS, maxPerPeriod: String(max) };
+    const built = await L.buildLimit(params, NETWORK, 2);
+    e.rpc.list = [{ ...(await utxo(1, 50_000_000n, built.address)), blockDaaScore: 1000n, covenantId: CID }];
+    return { kind: 'limit', address: built.address, ...params, version: 2, createdAt: 1 };
+  };
+  // Taux de frais : minimum du testnet (100) et dix fois plus.
+  for (const feeRate of [100, 1000]) {
+    const limit = await limitWith(L.MIN_MAX_PER_PERIOD);
+    const w = await L.planWithdraw({ connection: e.connection, limit, networkId: NETWORK, feeRate, amount: L.MIN_MAX_PER_PERIOD, destination: FOREIGN });
+    assert.ok(w.received >= L.MIN_AMOUNT, `reçu ${w.received} au taux ${feeRate}`);
+  }
+  // L'ancien minimum (0,2 KAS) ne permettait aucun retrait : c'est le défaut corrigé.
+  const old = await limitWith(L.MIN_AMOUNT);
+  await assert.rejects(L.planWithdraw({ connection: e.connection, limit: old, networkId: NETWORK, feeRate: 100, amount: L.MIN_AMOUNT, destination: FOREIGN }),
+    msgIs(/une fois les frais déduits/, 'amount'));
 });
 
 test('exécution : fonds changés, rôle, signature, refus du nœud', async () => {

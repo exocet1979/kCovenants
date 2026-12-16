@@ -40,6 +40,13 @@ export const sourceOf = (v: unknown): string => LIMIT_SOURCES[versionOf(v)];
 export const SPEC = CONTRACT_SPECS.limit;
 export const CONTRACT = SPEC.contract;
 export const MIN_AMOUNT = 20_000_000n;   // 0,2 KAS : sortie minimale (au-dessous, la masse de stockage KIP-9 explose)
+/**
+ * Plafond minimum à la création : 0,25 KAS. Le plafond inclut les frais du retrait, et le destinataire
+ * doit recevoir au moins MIN_AMOUNT ; avec un plafond de 0,2 KAS, aucun retrait n'était possible.
+ * La marge de 0,05 KAS couvre des frais bien au-dessus du taux habituel. Les limites déjà créées avec
+ * un plafond plus bas restent lisibles (checkParams garde MIN_AMOUNT).
+ */
+export const MIN_MAX_PER_PERIOD = 25_000_000n;
 export const MAX_INPUTS = 40;
 
 /** Paramètres d'une limite de dépense (racines immuables du contrat). */
@@ -97,6 +104,9 @@ export async function newLimitParams(wallet: TimeLockWallet, { recoveryAddress, 
     periodDaa: delayToDaa(periodMs),
   };
   checkParams(p);
+  if (BigInt(p.maxPerPeriod) < MIN_MAX_PER_PERIOD) {
+    throw new SendError('Le plafond doit être d’au moins 0,25 KAS par période : un retrait doit laisser au moins 0,2 KAS au destinataire, frais compris.', 'max');
+  }
   return p;
 }
 
