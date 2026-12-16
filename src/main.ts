@@ -70,6 +70,8 @@ let discovered: AddressBook | null = null; // carnet pour lequel la découverte 
 
 const shell = renderShell(app, {
   onOpenNode: () => nodeScreen.open(),
+  balanceHidden: settings.hideBalance,
+  onBalanceHiddenChange: (hidden) => { settings.hideBalance = hidden; saveSettings(settings); },
   onConnect: () => connect(),
   onCreateWallet: () => walletFlow.open(),
   onOpenWallets: () => walletsScreen.open(),

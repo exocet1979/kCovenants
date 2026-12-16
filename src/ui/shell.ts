@@ -84,7 +84,7 @@ const VIEWS = [
   { id: 'settings', label: 'Réglages', icon: ICONS.settings },
 ];
 
-export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreateWallet, onImportWallet, onReceive, onSend, onRefreshBalance, onOpenAddresses, onNewTimeLock, onOpenLock, onNewVault, onOpenVault, onNewLimit, onOpenLimit, onNewWhitelist, onOpenWhitelist, onNewDeadman, onOpenDeadman, onOpenWallets }: {
+export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreateWallet, onImportWallet, onReceive, onSend, onRefreshBalance, onOpenAddresses, onNewTimeLock, onOpenLock, onNewVault, onOpenVault, onNewLimit, onOpenLimit, onNewWhitelist, onOpenWhitelist, onNewDeadman, onOpenDeadman, onOpenWallets, balanceHidden = false, onBalanceHiddenChange }: {
   onOpenNode: () => void;
   onConnect: () => void;
   onCreateWallet: () => void;
@@ -92,6 +92,10 @@ export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreate
   onReceive: () => void;
   onSend: () => void;
   onRefreshBalance: () => void;
+  /** Solde masqué au démarrage (préférence enregistrée). */
+  balanceHidden?: boolean;
+  /** Appelé quand l'utilisateur masque ou affiche le solde (double-clic). */
+  onBalanceHiddenChange?: (hidden: boolean) => void;
   onOpenAddresses?: () => void;
   onNewTimeLock?: () => void;
   onOpenLock?: OpenRow;
@@ -126,7 +130,7 @@ export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreate
               <div class="balance-label">Solde disponible</div>
               <img class="kaspa-mark" src="${kaspaMarkUrl}" alt="" aria-hidden="true" width="44" height="44" />
             </div>
-            <div class="balance" id="balance" data-stale="false"><span class="amount" id="balance-amount">—</span> <span class="unit" id="balance-unit">KAS</span></div>
+            <div class="balance" id="balance" data-stale="false" role="button" tabindex="0" aria-pressed="false" title="Double-cliquez pour masquer le solde"><span class="amount" id="balance-amount">—</span> <span class="unit" id="balance-unit">KAS</span></div>
             <div class="balance-usd" id="balance-usd" hidden></div>
             <div class="balance-meta">
               <span class="balance-fiat" id="network-line">Réseau : —</span>
@@ -322,6 +326,40 @@ export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreate
   new MutationObserver(() => fitBalance()).observe(balanceEl, { childList: true, characterData: true, subtree: true });
   document.fonts?.ready.then(fitBalance);
 
+  // Solde masqué : double-clic (ou Entrée / Espace au clavier) sur le montant pour basculer.
+  // Seul l'affichage change ; la préférence est enregistrée par l'appelant.
+  const MASK = '••••••';
+  let hidden = balanceHidden;
+  let amountText = '—';
+  function renderAmount(): void {
+    const amountEl = $('#balance-amount');
+    const txt = hidden && amountText !== '—' ? MASK : amountText;
+    if (amountEl.textContent !== txt) {
+      amountEl.textContent = txt;
+      // Changement de solde : apparition douce du nouveau montant.
+      amountEl.classList.remove('bump');
+      void amountEl.offsetWidth;
+      if (txt !== '—') amountEl.classList.add('bump');
+    }
+    balanceEl.dataset.hidden = String(hidden);
+    balanceEl.setAttribute('aria-pressed', String(hidden));
+    // Masqué : le lecteur d'écran annonce « Solde masqué » plutôt que les points.
+    if (hidden) balanceEl.setAttribute('aria-label', 'Solde masqué');
+    else balanceEl.removeAttribute('aria-label');
+    balanceEl.title = hidden ? 'Double-cliquez pour afficher le solde' : 'Double-cliquez pour masquer le solde';
+  }
+  function toggleHidden(): void {
+    hidden = !hidden;
+    renderAmount();
+    renderFiat();
+    onBalanceHiddenChange?.(hidden);
+  }
+  balanceEl.addEventListener('dblclick', (e) => { e.preventDefault(); toggleHidden(); });
+  balanceEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleHidden(); }
+  });
+  renderAmount();
+
   // Équivalent en dollars : recalculé à chaque changement de solde ou de cours.
   const fiat: { sompi: bigint | null; networkId: string | null; price: PriceState | null } = { sompi: null, networkId: null, price: null };
   function renderFiat(): void {
@@ -343,7 +381,8 @@ export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreate
     if (fiat.sompi == null || (usd == null && !testnet)) { line.hidden = true; return; }
     line.hidden = false;
     // usd est connu hors testnet ; formatUsd(null) et formatUsd(0) donnent le même texte.
-    line.textContent = testnet ? 'Les TKAS de testnet n’ont pas de valeur' : `≈ ${formatUsd(sompiToUsd(fiat.sompi, usd) ?? 0)}`;
+    line.textContent = testnet ? 'Les TKAS de testnet n’ont pas de valeur'
+      : hidden ? `≈ ${MASK}` : `≈ ${formatUsd(sompiToUsd(fiat.sompi, usd) ?? 0)}`;
     line.dataset.test = String(!!testnet);
   }
 
@@ -363,15 +402,8 @@ export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreate
       const box = $('#balance-status');
       const text = $('#balance-status-text');
       const refresh = $('#balance-refresh');
-      const amountEl = $('#balance-amount');
-      const txt = b.sompi != null ? formatKas(b.sompi) : '—';
-      if (amountEl.textContent !== txt) {
-        amountEl.textContent = txt;
-        // Changement de solde : apparition douce du nouveau montant.
-        amountEl.classList.remove('bump');
-        void amountEl.offsetWidth;
-        if (txt !== '—') amountEl.classList.add('bump');
-      }
+      amountText = b.sompi != null ? formatKas(b.sompi) : '—';
+      renderAmount();
       $('#balance').dataset.stale = String(b.status !== BalanceStatus.OK);
       box.hidden = b.status === BalanceStatus.NONE;
       box.dataset.tone = b.status === BalanceStatus.ERROR || b.status === BalanceStatus.NO_INDEX ? 'err' : '';

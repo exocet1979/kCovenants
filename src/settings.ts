@@ -13,6 +13,8 @@ export interface Settings {
   autoConnect: boolean;
   /** Historique via l'indexeur public (révèle l'adresse à ce service). */
   historyIndexer: boolean;
+  /** Solde masqué à l'écran (double-clic sur le solde). */
+  hideBalance: boolean;
 }
 
 const DEFAULTS: Settings = {
@@ -21,6 +23,7 @@ const DEFAULTS: Settings = {
   url: 'ws://127.0.0.1:17210',
   autoConnect: false,
   historyIndexer: true, // historique via l'indexeur public (révèle l'adresse à ce service)
+  hideBalance: false,
 };
 
 export function loadSettings(): Settings {
@@ -35,6 +38,7 @@ export function loadSettings(): Settings {
       url: typeof url === 'string' ? url : DEFAULTS.url,
       autoConnect: prop(raw, 'autoConnect') === true,
       historyIndexer: prop(raw, 'historyIndexer') !== false,
+      hideBalance: prop(raw, 'hideBalance') === true,
     };
   } catch {
     return { ...DEFAULTS };
@@ -42,6 +46,6 @@ export function loadSettings(): Settings {
 }
 
 export function saveSettings(s: Settings): void {
-  const { networkId, mode, url, autoConnect, historyIndexer } = s;
-  localStorage.setItem(KEY, JSON.stringify({ networkId, mode, url, autoConnect, historyIndexer }));
+  const { networkId, mode, url, autoConnect, historyIndexer, hideBalance } = s;
+  localStorage.setItem(KEY, JSON.stringify({ networkId, mode, url, autoConnect, historyIndexer, hideBalance }));
 }

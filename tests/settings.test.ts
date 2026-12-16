@@ -5,7 +5,7 @@ import { loadSettings, saveSettings } from '../src/settings.ts';
 import { resetStorage } from './helpers/fixtures.ts';
 
 beforeEach(resetStorage);
-const DEFAULTS = { networkId: 'testnet-10', mode: 'resolver', url: 'ws://127.0.0.1:17210', autoConnect: false, historyIndexer: true };
+const DEFAULTS = { networkId: 'testnet-10', mode: 'resolver', url: 'ws://127.0.0.1:17210', autoConnect: false, historyIndexer: true, hideBalance: false };
 
 test('valeurs par défaut et données invalides', () => {
   assert.deepEqual(loadSettings(), DEFAULTS);
@@ -13,12 +13,12 @@ test('valeurs par défaut et données invalides', () => {
     localStorage.setItem('kc.settings.v1', raw);
     assert.deepEqual(loadSettings(), DEFAULTS, raw);
   }
-  localStorage.setItem('kc.settings.v1', JSON.stringify({ networkId: 3, mode: 'autre', url: null, autoConnect: 'true', historyIndexer: 0 }));
+  localStorage.setItem('kc.settings.v1', JSON.stringify({ networkId: 3, mode: 'autre', url: null, autoConnect: 'true', historyIndexer: 0, hideBalance: 'true' }));
   assert.deepEqual(loadSettings(), DEFAULTS);
 });
 
 test('aller-retour', () => {
-  const s = { networkId: 'mainnet', mode: 'url' as const, url: 'wss://n.example:443', autoConnect: true, historyIndexer: false };
+  const s = { networkId: 'mainnet', mode: 'url' as const, url: 'wss://n.example:443', autoConnect: true, historyIndexer: false, hideBalance: true };
   saveSettings({ ...s, ...{ secret: 'jamais stocké' } });
   assert.deepEqual(loadSettings(), s);
   assert.ok(!(localStorage.getItem('kc.settings.v1') ?? '').includes('secret'));
