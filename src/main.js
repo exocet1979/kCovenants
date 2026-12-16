@@ -18,7 +18,7 @@ import { listLocks, listVaults, listLimits, listWhitelists, listDeadmen } from '
 import { createDeadmanUI, deadmanStatusText } from './ui/deadman.js';
 import { deadmanState } from './covenants/deadman.js';
 import { createWhitelistUI } from './ui/whitelist.js';
-import { whitelistState } from './covenants/whitelist.js';
+import { whitelistState } from './covenants/whitelist.ts';
 import { createLimitUI, periodText } from './ui/limit.js';
 import { limitState } from './covenants/limit.ts';
 import { createVaultUI, durationText } from './ui/vault.js';
