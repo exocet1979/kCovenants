@@ -12,7 +12,7 @@ import { saveWhitelist, removeWhitelist } from '../covenants/registry.ts';
 import { shortAddr } from './vault.js';
 import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.ts';
 import { escapeHtml } from './status.ts';
-import { backupActionsHtml, bindBackupActions } from './backup-file.js';
+import { backupActionsHtml, bindBackupActions } from './backup-file.ts';
 
 const BACK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>';
 

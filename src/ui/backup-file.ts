@@ -1,11 +1,29 @@
 // Actions communes sur un fichier de sauvegarde de covenant (.json, sans aucun secret) :
 // enregistrement dans un dossier choisi, et envoi par email (pièce jointe via le partage
 // du système quand il existe, sinon fichier enregistré + email pré-rempli à compléter).
+import { el, control } from './dom.ts';
+import { errorMessage, prop } from '../util/json.ts';
+
+// Sélecteur d'enregistrement (File System Access API) : Chrome / Edge sur ordinateur seulement, absent de lib.dom.
+interface SaveFilePickerOptions {
+  id?: string;
+  suggestedName?: string;
+  types?: { description?: string; accept: Record<string, string[]> }[];
+}
+declare global {
+  interface Window {
+    showSaveFilePicker?: (options?: SaveFilePickerOptions) => Promise<FileSystemFileHandle>;
+  }
+}
+
+/** Où la sauvegarde a été enregistrée. */
+export type SaveMethod = 'share' | 'picker' | 'download';
+
 const EMAIL_KEY = 'kcovenants.backupEmail';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Bloc HTML : boutons « Enregistrer dans un dossier » / « Envoyer par email » + formulaire email. */
-export function backupActionsHtml({ compact = false } = {}) {
+export function backupActionsHtml({ compact = false }: { compact?: boolean } = {}): string {
   const sm = compact ? ' btn-sm' : '';
   return `
     <div class="backup-actions" data-backup>
@@ -30,44 +48,49 @@ export function backupActionsHtml({ compact = false } = {}) {
  * `json` peut être asynchrone (recompilation vérifiée + ABI) : il est lancé dès l'affichage, pour que le contenu
  * soit prêt au moment du clic (Safari n'autorise le partage / l'enregistrement que juste après le geste).
  */
-export function bindBackupActions(root, { json: makeJson, filename, label }) {
+export function bindBackupActions(root: ParentNode, { json: makeJson, filename, label }: {
+  json: () => string | Promise<string>;
+  filename: string;
+  label: string;
+}): void {
   const box = root.querySelector('[data-backup]');
   if (!box) return;
-  let ready = null;
+  let ready: string | null = null;
   const pending = Promise.resolve().then(makeJson).then((t) => { ready = t; return t; });
   pending.catch(() => { /* l'erreur est affichée au clic */ });
   const json = async () => ready ?? pending;
-  const status = box.querySelector('[data-bk-status]');
-  const form = box.querySelector('[data-bk-mail]');
-  const say = (msg, err = false) => {
+  const status = el(box, '[data-bk-status]', HTMLElement);
+  const form = el(box, '[data-bk-mail]', HTMLFormElement);
+  const email = (): HTMLInputElement => control(form, 'email', HTMLInputElement);
+  const say = (msg: string, err = false) => {
     status.hidden = !msg;
     status.textContent = msg || '';
     status.classList.toggle('err', err);
   };
-  try { form.email.value = localStorage.getItem(EMAIL_KEY) || ''; } catch { /* stockage indisponible */ }
+  try { email().value = localStorage.getItem(EMAIL_KEY) || ''; } catch { /* stockage indisponible */ }
 
-  box.querySelector('[data-bk-save]').addEventListener('click', async () => {
+  el(box, '[data-bk-save]', HTMLElement).addEventListener('click', async () => {
     try {
       const how = await saveToFolder(ready ?? await json(), filename);
       say(how === 'picker' ? `Enregistrée : ${filename}`
         : how === 'share' ? `Si vous avez choisi « Enregistrer dans Fichiers », la sauvegarde ${filename} est dans le dossier choisi.`
         : `Téléchargée : ${filename} (dossier de téléchargement du navigateur).`);
     } catch (ex) {
-      if (ex?.name === 'AbortError') { say(''); return; }
-      say(`Échec de l’enregistrement : ${ex?.message || ex}`, true);
+      if (prop(ex, 'name') === 'AbortError') { say(''); return; }
+      say(`Échec de l’enregistrement : ${errorMessage(ex)}`, true);
     }
   });
 
-  box.querySelector('[data-bk-mail-toggle]').addEventListener('click', () => {
+  el(box, '[data-bk-mail-toggle]', HTMLElement).addEventListener('click', () => {
     form.hidden = !form.hidden;
-    if (!form.hidden) form.email.focus();
+    if (!form.hidden) email().focus();
   });
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const to = form.email.value.trim();
-    if (!EMAIL_RE.test(to)) { form.email.classList.add('invalid'); say('Adresse email invalide.', true); form.email.focus(); return; }
-    form.email.classList.remove('invalid');
+    const to = email().value.trim();
+    if (!EMAIL_RE.test(to)) { email().classList.add('invalid'); say('Adresse email invalide.', true); email().focus(); return; }
+    email().classList.remove('invalid');
     try { localStorage.setItem(EMAIL_KEY, to); } catch { /* ignore */ }
     const text = ready ?? await json();
     const subject = `Sauvegarde kCovenants – ${label}`;
@@ -83,7 +106,7 @@ export function bindBackupActions(root, { json: makeJson, filename, label }) {
         say(`Feuille de partage ouverte : choisissez votre app Mail. L’adresse ${to} a été copiée, collez-la comme destinataire.`);
         return;
       } catch (ex) {
-        if (ex?.name === 'AbortError') { say(''); return; }
+        if (prop(ex, 'name') === 'AbortError') { say(''); return; }
         // sinon on retombe sur l'email pré-rempli
       }
     }
@@ -101,7 +124,7 @@ export function bindBackupActions(root, { json: makeJson, filename, label }) {
  * via la feuille de partage (« Enregistrer dans Fichiers » → choix du dossier), car Safari et l'app
  * installée sur l'écran d'accueil affichent le JSON au lieu de le télécharger ; sinon téléchargement.
  */
-export async function saveToFolder(text, filename, { download = false } = {}) {
+export async function saveToFolder(text: string, filename: string, { download = false }: { download?: boolean } = {}): Promise<SaveMethod> {
   if (!download && isAppleMobile()) {
     const file = new File([text], filename, { type: 'application/json' });
     if (navigator.canShare?.({ files: [file] })) {
@@ -132,12 +155,12 @@ export async function saveToFolder(text, filename, { download = false } = {}) {
   return 'download';
 }
 
-function isAppleMobile() {
+function isAppleMobile(): boolean {
   const ua = navigator.userAgent || '';
   // iPadOS se présente comme un Mac : on le reconnaît à l'écran tactile.
   return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
 }
 
-function copyText(t) {
+function copyText(t: string): void {
   navigator.clipboard?.writeText(t).catch(() => { /* facultatif */ });
 }

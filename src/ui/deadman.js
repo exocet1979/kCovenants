@@ -13,7 +13,7 @@ import { relative } from './timelock.js';
 import { shortAddr } from './vault.js';
 import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.ts';
 import { escapeHtml } from './status.ts';
-import { backupActionsHtml, bindBackupActions } from './backup-file.js';
+import { backupActionsHtml, bindBackupActions } from './backup-file.ts';
 
 const DAY = 86_400_000;
 const PERIODS = [

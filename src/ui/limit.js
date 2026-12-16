@@ -14,7 +14,7 @@ import { relative } from './timelock.js';
 import { durationText, shortAddr } from './vault.js';
 import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.ts';
 import { escapeHtml } from './status.ts';
-import { backupActionsHtml, bindBackupActions } from './backup-file.js';
+import { backupActionsHtml, bindBackupActions } from './backup-file.ts';
 
 const PERIODS = [
   { id: '10m', label: '10 min', ms: 10 * 60_000, hint: 'pour tester' },
