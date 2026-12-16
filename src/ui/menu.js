@@ -1,7 +1,7 @@
 // Page « Réglages » (onglet de la barre de navigation) : wallet actif, nœud, apparence,
 // historique via indexeur et suppression du wallet de l'appareil.
 import { escapeHtml } from './status.ts';
-import { getThemePref, setThemePref } from './theme.js';
+import { getThemePref, setThemePref } from './theme.ts';
 
 const ICO = {
   wallets: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M16 12.5h2M3 10h18"/></svg>',
