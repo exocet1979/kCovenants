@@ -50,7 +50,9 @@ for (const configPath of configs) {
         || ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isAwaitExpression(node) || ts.isParameter(node)
         || ts.isVariableDeclaration(node) || ts.isBindingElement(node) || ts.isPropertySignature(node) || ts.isPropertyDeclaration(node);
       if (expressionLike && !isPartOfAccessName(node)) {
-        const t = checker.getTypeAtLocation(node);
+        // Déclaration : type de son nom (le nœud de déclaration lui-même n'a pas toujours de type exploitable).
+        const isDecl = ts.isParameter(node) || ts.isVariableDeclaration(node) || ts.isBindingElement(node) || ts.isPropertySignature(node) || ts.isPropertyDeclaration(node);
+        const t = checker.getTypeAtLocation(isDecl && ts.isIdentifier(node.name) ? node.name : node);
         if (isAny(t)) {
           const ctx = ts.isExpression(node) ? checker.getContextualType(node) : undefined;
           if (!isUnknown(ctx)) report(node, 'expression de type `any`');
@@ -65,7 +67,7 @@ for (const configPath of configs) {
 // Le nom d'une propriété accédée (`b` dans `a.b`) a le type de l'accès complet : signalé une seule fois, sur l'accès.
 function isPartOfAccessName(node) {
   const p = node.parent;
-  return p !== undefined && ((ts.isPropertyAccessExpression(p) && p.name === node) || ts.isImportSpecifier(p) || ts.isImportClause(p)
+  return p !== undefined && (ts.isTypePredicateNode(p) || ts.isTypeReferenceNode(p) || ts.isQualifiedName(p) || (ts.isPropertyAccessExpression(p) && p.name === node) || ts.isImportSpecifier(p) || ts.isImportClause(p)
     || ts.isNamespaceImport(p) || ts.isExportSpecifier(p) || (ts.isBindingElement(p) && p.propertyName === node)
     || ((ts.isVariableDeclaration(p) || ts.isParameter(p) || ts.isBindingElement(p) || ts.isPropertySignature(p) || ts.isPropertyDeclaration(p)
       || ts.isFunctionDeclaration(p) || ts.isClassDeclaration(p) || ts.isMethodDeclaration(p)) && p.name === node));

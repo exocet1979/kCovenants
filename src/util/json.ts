@@ -1,0 +1,25 @@
+// Lecture typée de données non fiables (JSON, réponses de nœud, artefacts du compilateur, localStorage) :
+// tout ce qui vient de l'extérieur est `unknown` et n'est utilisé qu'après vérification à l'exécution.
+// Aucune assertion de type : chaque accès est vérifié, exactement comme le faisait le chaînage optionnel `?.`.
+
+/** Objet (ou tableau) dont on peut lire les propriétés. */
+export type UnknownRecord = { readonly [key: string]: unknown };
+
+export const isRecord = (v: unknown): v is UnknownRecord => typeof v === 'object' && v !== null;
+
+/** `v?.[key]` : propriété d'un objet, ou undefined si `v` n'est pas un objet. */
+export const prop = (v: unknown, key: string): unknown => (isRecord(v) ? v[key] : undefined);
+
+export const isArray = (v: unknown): v is readonly unknown[] => Array.isArray(v);
+
+/** `JSON.parse`, dont le résultat (non typé) doit être vérifié avant usage. */
+export const parseJson = (text: string): unknown => JSON.parse(text);
+
+/** Tableau attendu : lève la même TypeError que `v.map(...)` sur une valeur qui n'est pas un tableau. */
+export function arrayOf(v: unknown, what: string): readonly unknown[] {
+  if (!isArray(v)) throw new TypeError(`${what} : tableau attendu.`);
+  return v;
+}
+
+/** `Object.entries(v)` pour une valeur non typée (aucune entrée si ce n'est pas un objet). */
+export const entriesOf = (v: unknown): [string, unknown][] => (isRecord(v) ? Object.entries(v) : []);

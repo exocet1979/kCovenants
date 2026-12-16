@@ -14,7 +14,7 @@
 // `checkSig(sig, clé)`, exactement la vérification minimale de KCC-2 §2.2 (cf. kcc-0002/reference-code.md §1).
 // KCC-2 §2.4 permet un schéma fixe ; les déclarations complètes (rôle, champ, schéma, règles) sont dans specs.js.
 
-import { blake3, blake2b256, hexToBytes, bytesToHex } from './kcc1.js';
+import { blake3, blake2b256, hexToBytes, bytesToHex } from './kcc1.ts';
 
 export const P2PK_SCHNORR = 0x00;
 export const P2PKH_SCHNORR = 0x01;
