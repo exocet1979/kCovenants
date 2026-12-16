@@ -10,6 +10,7 @@ import { escapeHtml } from './status.ts';
 import { el as find, all } from './dom.ts';
 import type { BalancesRpc } from '../wallet/addresses.ts';
 import { errorMessage } from '../util/json.ts';
+import { suggestWords, completeWord, isBip39Word } from '../wallet/word-suggest.ts';
 
 /** Données publiques dérivées de la phrase saisie. */
 type ImportPreview = Awaited<ReturnType<typeof previewImport>>;
@@ -105,7 +106,7 @@ export function createImportFlow(root: HTMLElement, { connection, getNetworkId, 
           <label><input type="radio" name="wc" value="12" ${wordCount === 12 ? 'checked' : ''} /><span>12 mots</span></label>
           <label><input type="radio" name="wc" value="24" ${wordCount === 24 ? 'checked' : ''} /><span>24 mots</span></label>
         </div>
-        <p class="hint">Vous pouvez coller la phrase entière dans la première case.</p>
+        <p class="hint">Vous pouvez coller la phrase entière dans la première case. Dès les premières lettres, les mots possibles sont proposés : touchez-en un pour le choisir.</p>
         <form data-form autocomplete="off">
           <ol class="seed-inputs masked" data-grid></ol>
           <div class="btn-row between">
@@ -125,7 +126,8 @@ export function createImportFlow(root: HTMLElement, { connection, getNetworkId, 
     const build = (prefill: readonly string[] = []) => {
       grid.innerHTML = Array.from({ length: wordCount }, (_, i) => `
         <li><input type="text" data-i="${i}" aria-label="Mot ${i + 1}" autocomplete="off" autocapitalize="off"
-             autocorrect="off" spellcheck="false" value="${escapeHtml(prefill[i] ?? '')}" /></li>`).join('');
+             autocorrect="off" spellcheck="false" aria-autocomplete="list" aria-controls="seed-suggest"
+             value="${escapeHtml(prefill[i] ?? '')}" /></li>`).join('');
     };
     const inputs = (): HTMLInputElement[] => all(grid, 'input', HTMLInputElement);
     build(words ?? []);
@@ -161,11 +163,107 @@ export function createImportFlow(root: HTMLElement, { connection, getNetworkId, 
         parts.forEach((w, k) => { const inp = inputs()[start + k]; if (inp) inp.value = w; });
       }
     });
-    // Espace ou Entrée : passer au mot suivant.
+    // --- Suggestions de mots BIP-39 -------------------------------------------
+    // Une seule liste, placée sous la case en cours. Elle n'existe que pendant la saisie :
+    // rien n'est conservé. Les mots proposés s'affichent en clair même quand la saisie est
+    // masquée (l'utilisateur a confirmé à l'étape 1 que personne ne regarde son écran).
+    const bar = document.createElement('div');
+    bar.className = 'seed-suggest';
+    bar.id = 'seed-suggest';
+    bar.setAttribute('role', 'listbox');
+    bar.setAttribute('aria-label', 'Mots possibles');
+    let active = -1;
+    const options = (): HTMLButtonElement[] => all(bar, 'button', HTMLButtonElement);
+    const hideSuggestions = () => {
+      bar.remove();
+      bar.replaceChildren();
+      active = -1;
+    };
+    const showSuggestions = (input: HTMLInputElement) => {
+      const found = suggestWords(input.value);
+      if (!found.length) { hideSuggestions(); return; }
+      bar.replaceChildren(...found.map((w, k) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.tabIndex = -1;
+        b.id = `seed-suggest-${k}`;
+        b.setAttribute('role', 'option');
+        b.dataset.word = w;
+        b.textContent = w;
+        return b;
+      }));
+      active = -1;
+      markActive(input);
+      if (input.parentElement && bar.parentElement !== input.parentElement) input.parentElement.append(bar);
+    };
+    function markActive(input: HTMLInputElement): void {
+      options().forEach((b, k) => b.setAttribute('aria-selected', String(k === active)));
+      if (active >= 0) input.setAttribute('aria-activedescendant', `seed-suggest-${active}`);
+      else input.removeAttribute('aria-activedescendant');
+    }
+    /** Écrit le mot choisi dans la case et passe à la suivante (ou quitte la dernière). */
+    const accept = (input: HTMLInputElement, word: string, move = true) => {
+      input.value = word;
+      input.classList.remove('invalid');
+      hideSuggestions();
+      if (!move) return;
+      const nextInput = inputs()[Number(input.dataset.i) + 1];
+      if (nextInput) nextInput.focus(); else input.blur();
+    };
+    const inputOf = (t: EventTarget | null): HTMLInputElement | null =>
+      t instanceof HTMLInputElement && t.dataset.i !== undefined ? t : null;
+
+    grid.addEventListener('input', (e) => {
+      const input = inputOf(e.target);
+      if (!input) return;
+      input.classList.remove('invalid');
+      // Claviers de téléphone : l'espace arrive dans la case au lieu d'un keydown exploitable.
+      // Espace en fin de mot : on complète si c'est sans ambiguïté, puis on passe à la case suivante.
+      if (/\S\s+$/.test(input.value) && input.value.trim().split(/\s+/).length === 1) {
+        const word = input.value.trim();
+        accept(input, completeWord(word) ?? word.toLowerCase());
+        return;
+      }
+      showSuggestions(input);
+    });
+    grid.addEventListener('focusin', (e) => { const input = inputOf(e.target); if (input) showSuggestions(input); });
+    grid.addEventListener('focusout', (e) => {
+      const input = inputOf(e.target);
+      if (!input) return;
+      hideSuggestions();
+      // Mot hors liste : signalé dès la sortie de la case.
+      input.classList.toggle('invalid', input.value.trim() !== '' && !isBip39Word(input.value));
+    });
+    // Toucher une suggestion ne doit pas retirer le focus de la case (le clavier reste ouvert).
+    bar.addEventListener('pointerdown', (e) => e.preventDefault());
+    bar.addEventListener('mousedown', (e) => e.preventDefault());
+    bar.addEventListener('click', (e) => {
+      const word = e.target instanceof HTMLElement ? e.target.closest('button')?.dataset.word : undefined;
+      const input = inputOf(bar.parentElement?.querySelector('input') ?? null);
+      if (word && input) accept(input, word);
+    });
+
+    // Flèches : parcourir les suggestions. Espace ou Entrée : valider la suggestion choisie, ou
+    // compléter le mot s'il n'y en a qu'un possible, puis passer au mot suivant. Tab complète aussi.
     grid.addEventListener('keydown', (e) => {
-      const i = e.target instanceof HTMLElement ? e.target.dataset.i : undefined;
-      if ((e.key === ' ' || e.key === 'Enter') && i !== undefined) {
-        const nextInput = inputs()[Number(i) + 1];
+      const input = inputOf(e.target);
+      if (!input) return;
+      const opts = options();
+      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && opts.length) {
+        e.preventDefault();
+        active = e.key === 'ArrowDown' ? (active + 1) % opts.length : (active <= 0 ? opts.length : active) - 1;
+        markActive(input);
+        return;
+      }
+      if (e.key === 'Escape' && opts.length) { e.preventDefault(); hideSuggestions(); return; }
+      if (e.key === ' ' || e.key === 'Enter' || e.key === 'Tab') {
+        const chosen = active >= 0 ? opts[active]?.dataset.word : completeWord(input.value);
+        if (e.key === 'Tab') {
+          if (chosen) accept(input, chosen, false);
+          return; // Tab garde son comportement : case suivante.
+        }
+        if (chosen) { e.preventDefault(); accept(input, chosen); return; }
+        const nextInput = inputs()[Number(input.dataset.i) + 1];
         if (nextInput) { e.preventDefault(); nextInput.focus(); }
       }
     });
@@ -178,6 +276,13 @@ export function createImportFlow(root: HTMLElement, { connection, getNetworkId, 
       if (vals.some((v) => !/^[a-z]+$/.test(v))) {
         err.hidden = false;
         err.textContent = 'Chaque case doit contenir un seul mot (lettres minuscules).';
+        return;
+      }
+      const unknown = vals.map((v, k) => (isBip39Word(v) ? -1 : k)).filter((k) => k >= 0);
+      if (unknown.length) {
+        unknown.forEach((k) => inputs()[k].classList.add('invalid'));
+        err.hidden = false;
+        err.textContent = `Mot${unknown.length > 1 ? 's' : ''} n° ${unknown.map((k) => k + 1).join(', ')} : absent${unknown.length > 1 ? 's' : ''} de la liste BIP-39.`;
         return;
       }
       const btn = find(form, 'button[type="submit"]', HTMLButtonElement);
