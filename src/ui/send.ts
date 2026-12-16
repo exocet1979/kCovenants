@@ -7,8 +7,7 @@ import { rpcOf } from '../wallet/send.ts';
 import type { FeeTier, PreparedSend, SendBook, SendConnection, SendResult } from '../wallet/send.ts';
 import { el as find, control } from './dom.ts';
 import { errorMessage, isArray, prop } from '../util/json.ts';
-import { recipientFromQr } from '../wallet/qr-address.ts';
-import { openQrScanner } from './qr-scanner.ts';
+import { bindAddressScan, scanButtonHtml } from './qr-scanner.ts';
 
 /** Plan confirmé à l'écran : le plan estimé et le palier de frais choisi. */
 export type ReviewedSend = PreparedSend & { tier: FeeTier };
@@ -89,9 +88,7 @@ export function createSendScreen(root: HTMLElement, { connection, onSent }: {
           <textarea name="to" rows="3" spellcheck="false" autocapitalize="off" placeholder="${unit() === 'TKAS' ? 'kaspatest:' : 'kaspa:'}…">${escapeHtml(f.to)}</textarea>
           <small class="field-error" data-err-to hidden></small>
         </label>
-        ${canScan() ? `<button type="button" class="btn btn-ghost btn-sm scan-btn" data-scan>
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M8 12h8"/></svg>
-          Scanner un QR code</button>` : ''}
+        ${scanButtonHtml()}
         <label class="field">
           <span>Montant (${unit()})</span>
           <div class="amount-row">
@@ -119,21 +116,8 @@ export function createSendScreen(root: HTMLElement, { connection, onSent }: {
 
     // Lecture de l'adresse par QR code : seule l'adresse est reprise, puis vérifiée (SDK).
     // Rien n'est envoyé : la saisie du montant et l'écran de vérification restent inchangés.
-    fm.querySelector('[data-scan]')?.addEventListener('click', () => {
-      openQrScanner({
-        onScan: async (text) => {
-          try {
-            const address = await recipientFromQr(text, cur().networkId);
-            control(fm, 'to', HTMLTextAreaElement).value = address;
-            find(body, '[data-err-to]', HTMLElement).hidden = true;
-            return null;
-          } catch (ex) {
-            const msg = errorMessage(ex);
-            return msg === 'Adresse invalide.' ? 'Ce QR code ne contient pas d’adresse Kaspa valide.' : msg;
-          }
-        },
-      });
-    });
+    bindAddressScan(fm, () => control(fm, 'to', HTMLTextAreaElement), () => cur().networkId,
+      () => { find(body, '[data-err-to]', HTMLElement).hidden = true; });
 
     maxBtn.addEventListener('click', () => {
       max = !max;
@@ -335,11 +319,6 @@ function shortAddr(a: string): string {
 }
 
 /** Met en évidence le début et la fin de l'adresse, les parties le plus souvent vérifiées. */
-/** Caméra utilisable : contexte sécurisé (https ou localhost) et API disponible. */
-function canScan(): boolean {
-  return window.isSecureContext && typeof navigator.mediaDevices?.getUserMedia === 'function';
-}
-
 function highlightAddress(a: string): string {
   const [p, b] = a.split(':');
   const head = b.slice(0, 8);

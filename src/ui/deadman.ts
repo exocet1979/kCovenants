@@ -21,6 +21,7 @@ import type { PreparedSend, SendConnection, SendResult } from '../wallet/send.ts
 import type { DeadmanParams, DeadmanPlan, DeadmanRef, DeadmanRole, DeadmanState } from '../covenants/deadman.ts';
 import type { CompiledProgram } from '../covenants/program.ts';
 import { errorMessage, hasFields, prop } from '../util/json.ts';
+import { bindAddressScan, scanButtonHtml } from './qr-scanner.ts';
 
 /** Fiche d'un dead man switch dans le registre local (données publiques uniquement). */
 export interface StoredDeadman extends DeadmanRef {
@@ -191,6 +192,7 @@ export function createDeadmanUI(root: HTMLElement, { connection, getContext, onC
             la sauvegarde du contrat pour pouvoir réclamer.</small>
           <small class="field-error" data-err-heir hidden></small>
         </label>
+        ${scanButtonHtml()}
         <div class="inline-error" data-err hidden></div>
         <button class="btn btn-primary btn-block" type="submit">Vérifier le dead man switch</button>
       </form>
@@ -201,6 +203,9 @@ export function createDeadmanUI(root: HTMLElement, { connection, getContext, onC
     const fm = find(body, '[data-form]', HTMLFormElement);
     const amountField = () => control(fm, 'amount', HTMLInputElement);
     find(body, '[data-import]', HTMLElement).addEventListener('click', () => renderImport(renderCreate));
+    // Adresse du bénéficiaire par QR code (même lecture et validation que l'écran Envoyer).
+    bindAddressScan(fm, () => control(fm, 'heir', HTMLInputElement), () => ctx().networkId,
+      () => { find(body, '[data-err-heir]', HTMLElement).hidden = true; });
     all(body, '[data-period]', HTMLElement).forEach((b) => b.addEventListener('click', () => {
       all(body, '[data-period]', HTMLElement).forEach((x) => x.classList.toggle('on', x === b));
     }));

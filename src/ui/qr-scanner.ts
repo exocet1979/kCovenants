@@ -4,6 +4,8 @@
 // en arrière-plan. Le décodeur n'est chargé qu'à l'ouverture du lecteur.
 import { el as find } from './dom.ts';
 import type jsQR from 'jsqr';
+import { recipientFromQr } from '../wallet/qr-address.ts';
+import { errorMessage } from '../util/json.ts';
 
 /** Décodeur jsQR (chargé à la demande). */
 type Decoder = typeof jsQR;
@@ -134,4 +136,38 @@ export function openQrScanner({ onScan }: QrScanOptions): void {
     frame = requestAnimationFrame(tick);
   }
   void start();
+}
+
+/** Caméra utilisable : contexte sécurisé (https ou localhost) et API disponible. */
+export function canScan(): boolean {
+  return window.isSecureContext && typeof navigator.mediaDevices?.getUserMedia === 'function';
+}
+
+/** Bouton « Scanner un QR code » (vide si la caméra n'est pas utilisable). */
+export function scanButtonHtml(): string {
+  return canScan() ? `<button type="button" class="btn btn-ghost btn-sm scan-btn" data-scan>
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M8 12h8"/></svg>
+          Scanner un QR code</button>` : '';
+}
+
+/**
+ * Relie le bouton `[data-scan]` de `root` (s'il existe) au champ d'adresse `field` : l'adresse
+ * lue est validée pour le réseau courant (SDK) puis écrite dans le champ. Seule l'adresse est
+ * reprise ; aucune autre action n'est déclenchée. `onFilled` sert à effacer une erreur affichée.
+ */
+export function bindAddressScan(root: ParentNode, field: () => HTMLInputElement | HTMLTextAreaElement, networkId: () => string, onFilled?: () => void): void {
+  root.querySelector('[data-scan]')?.addEventListener('click', () => {
+    openQrScanner({
+      onScan: async (text) => {
+        try {
+          field().value = await recipientFromQr(text, networkId());
+          onFilled?.();
+          return null;
+        } catch (ex) {
+          const msg = errorMessage(ex);
+          return msg === 'Adresse invalide.' ? 'Ce QR code ne contient pas d’adresse Kaspa valide.' : msg;
+        }
+      },
+    });
+  });
 }
