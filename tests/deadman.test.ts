@@ -9,6 +9,9 @@ import { SendError } from '../src/wallet/send.ts';
 import { WrongPasswordError } from '../src/wallet/vault-crypto.ts';
 import { NETWORK, GOLDEN, FOREIGN, FOREIGN_MAINNET, TEST_PASSWORD, resetStorage } from './helpers/fixtures.ts';
 import { setupWallet, utxo } from './helpers/wallet-env.ts';
+import { sdkRpc, nullable } from './helpers/sdk-fakes.ts';
+import { covenantsOf, inputsOf, jsonObject, record } from './helpers/submitted.ts';
+import { prop } from '../src/util/json.ts';
 
 beforeEach(resetStorage);
 
@@ -56,17 +59,18 @@ async function env(version: 1 | 2) {
     { ...(await utxo(3, 120_000_000n, address)), blockDaaScore: 45_000n },
   ];
   const submitted: string[] = [];
-  const rpc = {
+  const fake = {
     list,
-    refuse: null as string | null,
-    getUtxosByAddresses: async () => ({ entries: rpc.list.map((e) => ({ ...e })) }),
+    refuse: nullable<string>(),
+    getUtxosByAddresses: async () => ({ entries: fake.list.map((e) => ({ ...e })) }),
     getBlockDagInfo: async () => ({ virtualDaaScore: 50_000n }),
     submitTransaction: async ({ transaction }: { transaction: { serializeToObject(): unknown } }) => {
-      if (rpc.refuse) throw new Error(rpc.refuse);
+      if (fake.refuse) throw new Error(fake.refuse);
       submitted.push(ser(transaction.serializeToObject()));
       return { transactionId: 'ee'.repeat(32) };
     },
   };
+  const rpc = sdkRpc(fake, ['getUtxosByAddresses', 'getBlockDagInfo', 'submitTransaction']);
   return { wallet, book, dm, rpc, connection: { isReady: true, rpc }, submitted };
 }
 
@@ -116,7 +120,7 @@ for (const version of [1, 2] as const) {
     const g = G[version];
     const base = { connection, dm, networkId: NETWORK, feeRate: 1 };
     const view = (p: { dm: unknown; entries: { amount: bigint }[] }) => ser({ ...p, dm: undefined, entries: p.entries.map((e) => e.amount) });
-    const run = async (plan: Parameters<typeof D.executePlan>[0]['plan']) => { await D.executePlan({ connection, plan, signer: fixedSigner }); return JSON.parse(submitted[submitted.length - 1]); };
+    const run = async (plan: Parameters<typeof D.executePlan>[0]['plan']) => { await D.executePlan({ connection, plan, signer: fixedSigner }); return submitted[submitted.length - 1]; };
     const all = [50_000_000n, 300_000_000n, 120_000_000n];
 
     const c = await D.planCheckin(base);
@@ -129,7 +133,7 @@ for (const version of [1, 2] as const) {
     const wt = await run(w);
     assert.equal(sha(submitted[1]), g.wexact.tx);
     // Version 2 : le rendu revient au contrat avec le Covenant ID de la première entrée.
-    assert.deepEqual(wt.outputs.map((o: { covenant?: unknown }) => o.covenant ?? null), [null, version === 2 ? { authorizingInput: 0, covenantId: CID } : null]);
+    assert.deepEqual(covenantsOf(wt), [null, version === 2 ? { authorizingInput: 0, covenantId: CID } : null]);
 
     const m = await D.planWithdraw({ ...base, max: true, destination: FOREIGN });
     assert.equal(view(m), ser({ op: 'withdraw', dm: undefined, networkId: NETWORK, entries: [300_000_000n, 120_000_000n, 50_000_000n], total: 470_000_000n, amount: 470_000_000n - g.wmax.fee, fee: g.wmax.fee, change: 0n, destination: FOREIGN, skipped: 0 }));
@@ -145,7 +149,7 @@ for (const version of [1, 2] as const) {
     assert.equal(view(cl), ser({ op: 'claim', dm: undefined, networkId: NETWORK, entries: [50_000_000n], total: 50_000_000n, amount: 50_000_000n - g.claim.fee, fee: g.claim.fee, change: 0n, destination: GOLDEN.change[0], skipped: 0, notYet: 420_000_000n }));
     const ct = await run(cl);
     assert.equal(sha(submitted[4]), g.claim.tx);
-    assert.deepEqual(ct.inputs.map((i: { sequence: string }) => i.sequence), ['36000n']);
+    assert.deepEqual(inputsOf(ct).map((i) => prop(i, 'sequence')), ['36000n']);
   });
 }
 
@@ -154,7 +158,7 @@ test('signe de vie v2 : la plus ancienne UTXO porte la lignée', async () => {
   e.rpc.list = [{ ...e.rpc.list[0], blockDaaScore: 1n }, e.rpc.list[2]];
   const c = await D.planCheckin({ connection: e.connection, dm: e.dm, networkId: NETWORK, feeRate: 1 });
   await D.executePlan({ connection: e.connection, plan: c, signer: fixedSigner });
-  assert.deepEqual(JSON.parse(e.submitted[0]).outputs.map((o: { covenant?: unknown }) => o.covenant ?? null), [{ authorizingInput: 0, covenantId: CID }]);
+  assert.deepEqual(covenantsOf(e.submitted[0]), [{ authorizingInput: 0, covenantId: CID }]);
 });
 
 test('plans : transitions interdites', async () => {
@@ -212,13 +216,13 @@ test('sauvegarde et import (v1 et v2)', async () => {
     assert.equal(sha(json), G[version].backup);
     const rec = await D.importBackup(json, NETWORK);
     assert.deepEqual({ ...rec, createdAt: 0 }, { kind: 'deadman', address: G[version].address, ...PARAMS, version, createdAt: 0, imported: true });
-    const j = JSON.parse(json);
+    const j = jsonObject(json);
     const bad = (patch: object) => D.importBackup(JSON.stringify({ ...j, ...patch }), NETWORK);
     await assert.rejects(D.importBackup('', NETWORK), msgIs(/Fichier illisible/));
     await assert.rejects(bad({ kind: 'kcovenants.limit.v1' }), msgIs(/pas une sauvegarde de dead man switch/));
     await assert.rejects(bad({ network: 'mainnet' }), msgIs(/réseau « mainnet »/));
     await assert.rejects(bad({ address: G[version === 1 ? 2 : 1].address }), msgIs(/ne correspond pas au contrat recompilé/));
-    await assert.rejects(bad({ abi: { ...j.abi, kcc2: { authorities: [] } } }), msgIs(/ABI KCC-1 \/ KCC-2/));
+    await assert.rejects(bad({ abi: { ...record(j.abi), kcc2: { authorities: [] } } }), msgIs(/ABI KCC-1 \/ KCC-2/));
     await assert.rejects(bad({ inactivityDaa: 'x' }), isSendError('period'));
   }
 });

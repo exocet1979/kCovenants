@@ -9,6 +9,9 @@ import { SendError } from '../src/wallet/send.ts';
 import { WrongPasswordError } from '../src/wallet/vault-crypto.ts';
 import { NETWORK, GOLDEN, FOREIGN, TEST_PASSWORD, resetStorage } from './helpers/fixtures.ts';
 import { setupWallet, utxo } from './helpers/wallet-env.ts';
+import { sdkRpc, nullable } from './helpers/sdk-fakes.ts';
+import { covenantsOf, jsonObject, record } from './helpers/submitted.ts';
+import type { FakeUtxo } from './helpers/sdk-fakes.ts';
 
 beforeEach(resetStorage);
 
@@ -54,22 +57,23 @@ async function env(version: 1 | 2) {
   const { wallet, book } = await setupWallet();
   const address = G[version].address;
   const wl = { kind: 'whitelist', address, ...PARAMS, version, createdAt: 1 };
-  const list = [
+  const list: FakeUtxo[] = [
     { ...(await utxo(1, 300_000_000n, address)), covenantId: CID },
     await utxo(2, 50_000_000n, address),
     await utxo(3, 120_000_000n, address),
   ];
   const submitted: string[] = [];
-  const rpc = {
+  const fake = {
     list,
-    refuse: null as string | null,
-    getUtxosByAddresses: async () => ({ entries: rpc.list.map((e) => ({ ...e })) }),
+    refuse: nullable<string>(),
+    getUtxosByAddresses: async () => ({ entries: fake.list.map((e) => ({ ...e })) }),
     submitTransaction: async ({ transaction }: { transaction: { serializeToObject(): unknown } }) => {
-      if (rpc.refuse) throw new Error(rpc.refuse);
+      if (fake.refuse) throw new Error(fake.refuse);
       submitted.push(ser(transaction.serializeToObject()));
       return { transactionId: 'ee'.repeat(32) };
     },
   };
+  const rpc = sdkRpc(fake, ['getUtxosByAddresses', 'submitTransaction']);
   return { wallet, book, wl, rpc, connection: { isReady: true, rpc }, submitted };
 }
 
@@ -128,7 +132,7 @@ for (const version of [1, 2] as const) {
     const tx = await run(exact);
     assert.equal(sha(tx), g.exact.tx);
     // Version 2 : le rendu garde le Covenant ID de la première entrée ; la destination n'est jamais liée.
-    assert.deepEqual(JSON.parse(tx).outputs.map((o: { covenant?: unknown }) => o.covenant ?? null), [null, version === 2 ? { authorizingInput: 0, covenantId: CID } : null]);
+    assert.deepEqual(covenantsOf(tx), [null, version === 2 ? { authorizingInput: 0, covenantId: CID } : null]);
 
     const max = await W.planPay({ ...base, max: true });
     assert.equal(view(max), ser({ op: 'pay', wl: undefined, networkId: NETWORK, entries: [300_000_000n, 120_000_000n, 50_000_000n], total: 470_000_000n, amount: 470_000_000n - g.max.fee, fee: g.max.fee, change: 0n, destination: DEST, skipped: 0 }));
@@ -198,7 +202,7 @@ test('sauvegarde et import (v1 et v2)', async () => {
     assert.equal(sha(json), G[version].backup);
     const rec = await W.importBackup(json, NETWORK);
     assert.deepEqual({ ...rec, createdAt: 0 }, { kind: 'whitelist', address: G[version].address, ...PARAMS, version, createdAt: 0, imported: true });
-    const j = JSON.parse(json);
+    const j = jsonObject(json);
     const bad = (patch: object) => W.importBackup(JSON.stringify({ ...j, ...patch }), NETWORK);
     await assert.rejects(W.importBackup('nul', NETWORK), msgIs(/Fichier illisible/));
     await assert.rejects(bad({ kind: 'x' }), msgIs(/pas une sauvegarde de liste blanche/));
@@ -206,7 +210,7 @@ test('sauvegarde et import (v1 et v2)', async () => {
     await assert.rejects(bad({ allowed: [{ ...ALLOWED[0], spk: ALLOWED[1].spk }] }), msgIs(/destination de la sauvegarde est incohérente/));
     await assert.rejects(bad({ allowed: 'x' }), isSendError('dest'));
     await assert.rejects(bad({ address: G[version === 1 ? 2 : 1].address }), msgIs(/ne correspond pas au contrat recompilé/));
-    await assert.rejects(bad({ abi: { ...j.abi, kcc1: { ...j.abi.kcc1, template_hash: '00' } } }), msgIs(/ABI KCC-1 \/ KCC-2/));
+    await assert.rejects(bad({ abi: { ...record(j.abi), kcc1: { ...record(record(j.abi).kcc1), template_hash: '00' } } }), msgIs(/ABI KCC-1 \/ KCC-2/));
   }
 });
 

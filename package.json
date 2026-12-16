@@ -8,8 +8,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "typecheck": "tsc -p tsconfig.json",
-    "check:strict": "node tools/check-ts-strict.mjs",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tests/tsconfig.json",
+    "check:strict": "node tools/check-ts-strict.mjs tsconfig.json tests/tsconfig.json",
     "test:unit": "node --import ./tests/setup/register.mjs --test \"tests/**/*.test.ts\"",
     "test:kcc": "node tools/kcc-conformance.mjs",
     "test": "npm run typecheck && npm run check:strict && npm run test:unit && npm run test:kcc && npm run build"

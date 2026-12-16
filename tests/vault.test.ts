@@ -9,6 +9,9 @@ import { SendError } from '../src/wallet/send.ts';
 import { WrongPasswordError } from '../src/wallet/vault-crypto.ts';
 import { NETWORK, GOLDEN, FOREIGN, FOREIGN_MAINNET, TEST_PASSWORD, resetStorage } from './helpers/fixtures.ts';
 import { setupWallet, utxo } from './helpers/wallet-env.ts';
+import { sdkRpc, nullable } from './helpers/sdk-fakes.ts';
+import { covenantsOf, inputsOf, jsonObject, record } from './helpers/submitted.ts';
+import { prop } from '../src/util/json.ts';
 
 beforeEach(resetStorage);
 
@@ -42,6 +45,8 @@ const PLANS = {
 const PARAMS = { ownerPubkey: OWNER, recoveryPubkey: RECOVERY, delayDaa: 36000, maxFee: '1000000' };
 
 /** Signataire déterministe : 64 octets fixes + SIGHASH_ALL (les transactions construites sont alors reproductibles). */
+// Plan altéré après coup (opération inconnue) : refusé à l'exécution par la garde défensive.
+const withOp = <P extends object>(plan: P, op: string): P => { const bad = { ...plan }; Reflect.set(bad, 'op', op); return bad; };
 const fixedSigner = async () => [...new Array<number>(64).fill(7), 1];
 
 async function env(version: 1 | 2) {
@@ -58,17 +63,18 @@ async function env(version: 1 | 2) {
     { ...(await utxo(5, 70_000_000n, a.unvaulting)), blockDaaScore: 40_000n },
   ];
   const submitted: string[] = [];
-  const rpc = {
+  const fake = {
     list,
-    refuse: null as string | null,
-    getUtxosByAddresses: async () => ({ entries: rpc.list.map((e) => ({ ...e })) }),
+    refuse: nullable<string>(),
+    getUtxosByAddresses: async () => ({ entries: fake.list.map((e) => ({ ...e })) }),
     getBlockDagInfo: async () => ({ virtualDaaScore: 50_000n }),
     submitTransaction: async ({ transaction }: { transaction: { serializeToObject(): unknown } }) => {
-      if (rpc.refuse) throw new Error(rpc.refuse);
+      if (fake.refuse) throw new Error(fake.refuse);
       submitted.push(ser(transaction.serializeToObject()));
       return { transactionId: 'ee'.repeat(32) };
     },
   };
+  const rpc = sdkRpc(fake, ['getUtxosByAddresses', 'getBlockDagInfo', 'submitTransaction']);
   return { wallet, book, vault, rpc, connection: { isReady: true, rpc }, submitted };
 }
 
@@ -143,10 +149,10 @@ for (const version of [1, 2] as const) {
     }));
     assert.equal(u.vault, vault);
     await V.executePlan({ connection, plan: u, signer: fixedSigner });
-    const ut = JSON.parse(submitted[0]);
+    const ut = submitted[0];
     assert.equal(sha(submitted[0]), g.unvault.tx);
     // Continuations : version 2 → seule la sortie de l'entrée porteuse d'un Covenant ID est liée ; version 1 → aucune.
-    assert.deepEqual(ut.outputs.map((o: { covenant?: unknown }) => o.covenant ?? null), version === 2 ? [{ authorizingInput: 0, covenantId: CID }, null] : [null, null]);
+    assert.deepEqual(covenantsOf(ut), version === 2 ? [{ authorizingInput: 0, covenantId: CID }, null] : [null, null]);
 
     const c = await V.planComplete({ connection, vault, networkId: NETWORK, feeRate: 1, destination: FOREIGN });
     assert.deepEqual(ser({ ...c, vault: undefined, entries: c.entries.length }), ser({
@@ -154,7 +160,7 @@ for (const version of [1, 2] as const) {
     }));
     await V.executePlan({ connection, plan: c, signer: fixedSigner });
     assert.equal(sha(submitted[1]), g.complete.tx);
-    assert.deepEqual(JSON.parse(submitted[1]).inputs.map((i: { sequence: string }) => i.sequence), ['36000n']);
+    assert.deepEqual(inputsOf(submitted[1]).map((i) => prop(i, 'sequence')), ['36000n']);
 
     const r = await V.planRecover({ connection, vault, networkId: NETWORK, feeRate: 1, destination: FOREIGN });
     assert.deepEqual(ser({ ...r, vault: undefined, entries: r.entries.length }), ser({
@@ -204,7 +210,7 @@ test('exécution : fonds changés, signature invalide, refus du nœud', async ()
   await assert.rejects(V.executePlan({ connection: e.connection, plan: c, signer: fixedSigner }), msgIs(/en retrait ont changé/, 'changed'));
   e.rpc.list = all;
 
-  await assert.rejects(V.executePlan({ connection: e.connection, plan: { ...u, op: 'autre' }, signer: fixedSigner }), /Opération inconnue/);
+  await assert.rejects(V.executePlan({ connection: e.connection, plan: withOp(u, 'autre'), signer: fixedSigner }), /Opération inconnue/);
   await assert.rejects(V.executePlan({ connection: { isReady: false, rpc: e.rpc }, plan: u, signer: fixedSigner }), /plus connecté/);
   await assert.rejects(V.executePlan({ connection: e.connection, plan: u, signer: async () => new Array<number>(64).fill(7) }), msgIs(/Signature de taille inattendue \(64 octets\)/, 'submit'));
   e.rpc.refuse = 'input sequence not finalized';
@@ -223,9 +229,9 @@ test('signature avec le wallet : rôle, clé, mot de passe', async () => {
   await assert.rejects(V.executeWithWallet({ ...w, plan: r, role: 'owner' }), msgIs(/non autorisée pour ce rôle/));
   await assert.rejects(V.executeWithWallet({ ...w, plan: u, role: 'owner', password: 'mauvais' }), WrongPasswordError);
   assert.deepEqual(await V.executeWithWallet({ ...w, plan: u, role: 'owner' }), { txid: 'ee'.repeat(32) });
-  const tx = JSON.parse(e.submitted[0]);
-  assert.equal(tx.inputs.length, 2);
-  for (const i of tx.inputs) assert.equal(i.signatureScript.length, 818);
+  const inputs = inputsOf(e.submitted[0]);
+  assert.equal(inputs.length, 2);
+  for (const i of inputs) assert.equal(String(prop(i, 'signatureScript')).length, 818);
 });
 
 test('signature brute : opcode de push retiré, SIGHASH_ALL exigé', () => {
@@ -245,14 +251,14 @@ test('sauvegarde et import (v1 et v2)', async () => {
     const rec = await V.importBackup(json, NETWORK);
     assert.deepEqual({ ...rec, createdAt: 0 }, { kind: 'vault', address: ADDR[version].vault, unvaultingAddress: ADDR[version].unvaulting, ...PARAMS, version, createdAt: 0, imported: true });
 
-    const j = JSON.parse(json);
+    const j = jsonObject(json);
     const bad = (patch: object) => V.importBackup(JSON.stringify({ ...j, ...patch }), NETWORK);
     await assert.rejects(V.importBackup('{', NETWORK), msgIs(/Fichier illisible/));
     await assert.rejects(bad({ kind: 'autre' }), msgIs(/pas une sauvegarde de vault/));
     await assert.rejects(bad({ network: 'mainnet' }), msgIs(/réseau « mainnet »/));
     await assert.rejects(bad({ source: 'contract X {}' }), msgIs(/diffère/));
     await assert.rejects(bad({ vaultAddress: ADDR[version === 1 ? 2 : 1].vault }), msgIs(/ne correspondent pas au contrat recompilé/));
-    await assert.rejects(bad({ abi: { ...j.abi, contract: 'Autre' } }), msgIs(/ABI KCC-1 \/ KCC-2/));
+    await assert.rejects(bad({ abi: { ...record(j.abi), contract: 'Autre' } }), msgIs(/ABI KCC-1 \/ KCC-2/));
     await assert.rejects(bad({ delayDaa: 0 }), isSendError('delay'));
   }
 });

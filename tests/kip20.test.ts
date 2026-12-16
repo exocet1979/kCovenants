@@ -6,6 +6,8 @@ import {
   CID_VERSION, LATEST_VERSION, P2PK_BUDGET, GRAMS_PER_BUDGET, MAX_GENESIS_INPUTS,
 } from '../src/covenants/kip20.ts';
 import { NETWORK, GOLDEN } from './helpers/fixtures.ts';
+import { sdkTransaction } from './helpers/sdk-fakes.ts';
+import { prop } from '../src/util/json.ts';
 import { utxo } from './helpers/wallet-env.ts';
 
 const ID = '3986dd70546c2d19edcfd744465d184542c1058b8189ac5c76a0593afe8b3bbc';
@@ -49,7 +51,7 @@ test('estimation des frais : point fixe', async () => {
   let freed = 0;
   const fee = await estimateCovenantFee({
     networkId: NETWORK, inputs: [], v2: true, feeRate: 1.5,
-    build: async (f: bigint) => { built.push(f); const m = masses[built.length - 1] ?? 0n; return { version: 1, payload: '', inputs: [], outputs: [], m, free: () => { freed++; }, serializeToObject: () => ({ version: 1, payload: 'ee'.repeat(Number(m) / 2 - 94), inputs: [], outputs: [] }) }; },
+    build: async (f: bigint) => { built.push(f); const m = masses[built.length - 1] ?? 0n; return sdkTransaction({ version: 1, payload: '', inputs: [], outputs: [], m, free: () => { freed++; }, serializeToObject: () => ({ version: 1, payload: 'ee'.repeat(Number(m) / 2 - 94), inputs: [], outputs: [] }) }); },
   });
   assert.equal(fee, 1815n);
   assert.deepEqual(built, [0n, 1500n, 1800n, 1815n]);
@@ -63,7 +65,8 @@ test('transaction de dépense de covenant : versions 0 et 1', async () => {
   assert.equal(o0.version, 0);
   assert.equal(o0.inputs[0].sigOpCount, 1);
   assert.equal(o0.inputs[0].signatureScript, 'ab');
-  assert.equal(o0.outputs[0].covenant, undefined);
+  // Champ covenant (KIP-20) : présent à l'exécution, absent des déclarations du SDK.
+  assert.equal(prop(o0.outputs[0], 'covenant'), undefined);
   assert.equal(await txMass(NETWORK, v0, [], false), 111_111n); // masse SDK (stockage KIP-9 incluse)
   await assert.rejects(covenantTx({ v2: false, inputs: [{ entry, sigScript: '' }], outputs: [{ value: 1n, address: GOLDEN.receive[1], covenant: { authorizingInput: 0, covenantId: ID } }] }), /version 0 ne peut pas porter/);
 
@@ -74,7 +77,7 @@ test('transaction de dépense de covenant : versions 0 et 1', async () => {
   assert.equal(o1.inputs[0].computeBudget, 12);
   assert.equal(String(o1.inputs[0].sequence), '7');
   assert.equal(String(o1.lockTime), '5');
-  assert.deepEqual(o1.outputs[0].covenant, { authorizingInput: 0, covenantId: ID });
+  assert.deepEqual(prop(o1.outputs[0], 'covenant'), { authorizingInput: 0, covenantId: ID });
   assert.equal(await txMass(NETWORK, v1, [], true), computeMass(v1));
   for (const budget of [undefined, -1, 65_536, 1.5]) {
     await assert.rejects(covenantTx({ v2: true, inputs: [{ entry, sigScript: '', budget }], outputs: [] }), /Budget de calcul invalide/);

@@ -9,6 +9,8 @@ import { WrongPasswordError } from '../src/wallet/vault-crypto.ts';
 import { verifySigScript } from '../src/covenants/kcc1.ts';
 import { NETWORK, GOLDEN, FOREIGN, TEST_PASSWORD, resetStorage } from './helpers/fixtures.ts';
 import { setupWallet, utxo } from './helpers/wallet-env.ts';
+import { sdkRpc, nullable } from './helpers/sdk-fakes.ts';
+import { jsonObject } from './helpers/submitted.ts';
 
 beforeEach(resetStorage);
 
@@ -30,17 +32,18 @@ async function env(version: 1 | 2, { now = UNLOCK_AT + 1, amounts = [500_000_000
   const address = ADDRESS[version];
   const lock = { address, unlockAt: UNLOCK_AT, ownerPubkey: OWNER, version };
   const submitted: Submitted[] = [];
-  const rpc = {
+  const fake = {
     utxos: await Promise.all(amounts.map((a, i) => utxo(i + 1, a, address))),
-    refuse: null as string | null,
+    refuse: nullable<string>(),
     getBlockDagInfo: async () => ({ pastMedianTime: BigInt(now) }),
-    getUtxosByAddresses: async () => ({ entries: rpc.utxos.map((e) => ({ ...e })) }),
+    getUtxosByAddresses: async () => ({ entries: fake.utxos.map((e) => ({ ...e })) }),
     submitTransaction: async ({ transaction }: { transaction: { serializeToObject(): Submitted } }) => {
-      if (rpc.refuse) throw new Error(rpc.refuse);
+      if (fake.refuse) throw new Error(fake.refuse);
       submitted.push(transaction.serializeToObject());
       return { transactionId: 'cd'.repeat(32) };
     },
   };
+  const rpc = sdkRpc(fake, ['getBlockDagInfo', 'getUtxosByAddresses', 'submitTransaction']);
   return { wallet, book, lock, rpc, connection: { isReady: true, rpc }, submitted };
 }
 
@@ -142,7 +145,7 @@ test('sauvegarde : contenu et ABI recalculés', async () => {
     assert.equal(createHash('sha256').update(json).digest('hex'), version === 1
       ? '41bf773672f1fade8dc9c50c3fe3aa4f1fa1c72901034100a15fa2df18d52f69'
       : '37363c2e77b6e4e65384d8d71b01323a6ba48d12beb8972caaf23a71168a7ad3');
-    const j = JSON.parse(json);
+    const j = jsonObject(json);
     assert.equal(j.kind, 'kcovenants.timelock.v1');
     assert.equal(j.contractVersion, version);
     assert.equal(j.unlockAtIso, new Date(UNLOCK_AT).toISOString());

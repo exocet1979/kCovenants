@@ -8,6 +8,7 @@ import {
 } from '../src/wallet/send.ts';
 import { NETWORK, GOLDEN, FOREIGN, FOREIGN_MAINNET, TEST_PASSWORD, resetStorage } from './helpers/fixtures.ts';
 import { setupWallet, utxo } from './helpers/wallet-env.ts';
+import { sdkRpc } from './helpers/sdk-fakes.ts';
 
 beforeEach(resetStorage);
 
@@ -71,11 +72,12 @@ async function env(amounts: bigint[] = [300_000_000n, 50_000_000n]) {
   const { book } = await setupWallet();
   const list = await Promise.all(amounts.map((a, i) => utxo(i + 1, a, GOLDEN.receive[0])));
   const calls: string[] = [];
-  const rpc = {
+  const fake = {
     utxos: list,
-    getUtxosByAddresses: async (addresses: string[]) => { calls.push(addresses.join(',')); return { entries: rpc.utxos.map((u) => ({ ...u })) }; },
-    submitTransaction: async () => ({ transactionId: 'ab'.repeat(32) }),
+    getUtxosByAddresses: async (addresses: string[]) => { calls.push(addresses.join(',')); return { entries: fake.utxos.map((u) => ({ ...u })) }; },
+    submitTransaction: async (_request?: unknown) => ({ transactionId: 'ab'.repeat(32) }),
   };
+  const rpc = sdkRpc(fake, ['getUtxosByAddresses', 'submitTransaction']);
   return { book, rpc, connection: { isReady: true, rpc }, calls };
 }
 

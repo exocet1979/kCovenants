@@ -3,6 +3,7 @@ import { createWallet, loadWallet } from '../../src/wallet/wallet.ts';
 import { AddressBook } from '../../src/wallet/addresses.ts';
 import { loadKaspa } from '../../src/node/kaspa.ts';
 import { TEST_PHRASE, TEST_PASSWORD, NETWORK, resetStorage, txid } from './fixtures.ts';
+import { sdkUtxo } from './sdk-fakes.ts';
 
 export async function setupWallet() {
   resetStorage();
@@ -16,5 +17,5 @@ export async function setupWallet() {
 /** UTXO P2PK fictive (format IUtxoEntry du SDK), sur l'adresse donnée. */
 export async function utxo(n: number, amount: bigint, address: string, index = 0) {
   const k = await loadKaspa();
-  return { address, outpoint: { transactionId: txid(n), index }, amount, scriptPublicKey: k.payToAddressScript(address), blockDaaScore: 1000n, isCoinbase: false };
+  return sdkUtxo({ address, outpoint: { transactionId: txid(n), index }, amount, scriptPublicKey: k.payToAddressScript(address), blockDaaScore: 1000n, isCoinbase: false });
 }
