@@ -1,6 +1,6 @@
 // Écran « Envoyer » : saisie → récapitulatif + mot de passe → résultat.
 import { prepareSend, executeSend, getFeeTiers, SendError } from '../wallet/send.js';
-import { WrongPasswordError } from '../wallet/vault-crypto.js';
+import { WrongPasswordError } from '../wallet/vault-crypto.ts';
 import { formatKas, unitFor } from '../wallet/balance.js';
 import { escapeHtml } from './status.js';
 

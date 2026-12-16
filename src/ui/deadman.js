@@ -1,7 +1,7 @@
 // Interface du dead man switch : création (période d'inactivité, bénéficiaire → récapitulatif + mot de passe),
 // fiche (échéance, signe de vie, retrait), réclamation (wallet du bénéficiaire) et import d'une sauvegarde.
 import { prepareSend, executeSend, getFeeTiers, parseKasAmount, validateRecipient, SendError } from '../wallet/send.js';
-import { WrongPasswordError } from '../wallet/vault-crypto.js';
+import { WrongPasswordError } from '../wallet/vault-crypto.ts';
 import { formatKas, unitFor } from '../wallet/balance.js';
 import {
   DEADMAN_SOURCE, sourceOf, buildDeadman, newDeadmanParams, deadmanRecord, deadmanState, roleOf, planCheckin, planWithdraw, planClaim,

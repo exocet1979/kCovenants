@@ -6,7 +6,7 @@ import {
   previewImport, receiveAddress, withKeys, withReceiveKey, normalizePhrase, isValidMnemonic, generateMnemonic,
   MAX_WALLETS, DERIVATION_PATH,
 } from '../src/wallet/wallet.js';
-import { encryptSecret } from '../src/wallet/vault-crypto.js';
+import { encryptSecret } from '../src/wallet/vault-crypto.ts';
 import { TEST_PHRASE, TEST_PASSWORD, NETWORK, GOLDEN, resetStorage } from './helpers/fixtures.ts';
 
 beforeEach(resetStorage);

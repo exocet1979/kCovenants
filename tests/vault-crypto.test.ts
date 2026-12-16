@@ -1,7 +1,7 @@
 // Non-régression du chiffrement local de la phrase de récupération (src/wallet/vault-crypto).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { encryptSecret, decryptSecret, WrongPasswordError } from '../src/wallet/vault-crypto.js';
+import { encryptSecret, decryptSecret, WrongPasswordError } from '../src/wallet/vault-crypto.ts';
 
 const SECRET = 'phrase de test sans valeur';
 const PASSWORD = 'mot-de-passe-de-test';

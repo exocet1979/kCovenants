@@ -9,7 +9,7 @@
 // Jamais stocké, affiché hors de l'étape de sauvegarde, ni journalisé : phrase en clair, seed, xprv, clés privées.
 
 import { loadKaspa } from '../node/kaspa.ts';
-import { encryptSecret, decryptSecret } from './vault-crypto.js';
+import { encryptSecret, decryptSecret } from './vault-crypto.ts';
 
 const LEGACY_KEY = 'kc.wallet.v1'; // un seul wallet (versions précédentes) : migré automatiquement
 const KEY = 'kc.wallets.v2';

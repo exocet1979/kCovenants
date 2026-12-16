@@ -2,7 +2,7 @@
 // fiche (disponible sur la période, prochaine période), retrait plafonné vers n'importe quelle adresse,
 // récupération (wallet de récupération) et import d'une sauvegarde.
 import { prepareSend, executeSend, getFeeTiers, parseKasAmount, validateRecipient, SendError } from '../wallet/send.js';
-import { WrongPasswordError } from '../wallet/vault-crypto.js';
+import { WrongPasswordError } from '../wallet/vault-crypto.ts';
 import { formatKas, unitFor } from '../wallet/balance.js';
 import {
   LIMIT_SOURCE, sourceOf, MIN_AMOUNT, buildLimit, newLimitParams, limitRecord, limitState, roleOf, planWithdraw, planRecover,
