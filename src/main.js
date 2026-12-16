@@ -8,7 +8,7 @@ import { createReceiveScreen } from './ui/receive.js';
 import { createMenu } from './ui/menu.js';
 import { initTheme } from './ui/theme.js';
 import { createSendScreen } from './ui/send.js';
-import { loadSettings, saveSettings } from './settings.js';
+import { loadSettings, saveSettings } from './settings.ts';
 import { loadWallet, deleteWallet, listWallets, setActiveWallet } from './wallet/wallet.js';
 import { createWalletsScreen } from './ui/wallets.js';
 import { AddressBook, clearAddressBook } from './wallet/addresses.js';

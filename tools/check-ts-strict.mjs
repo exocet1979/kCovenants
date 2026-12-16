@@ -52,7 +52,9 @@ for (const configPath of configs) {
       if (expressionLike && !isPartOfAccessName(node)) {
         // Déclaration : type de son nom (le nœud de déclaration lui-même n'a pas toujours de type exploitable).
         const isDecl = ts.isParameter(node) || ts.isVariableDeclaration(node) || ts.isBindingElement(node) || ts.isPropertySignature(node) || ts.isPropertyDeclaration(node);
-        const t = checker.getTypeAtLocation(isDecl && ts.isIdentifier(node.name) ? node.name : node);
+        // Motif de déstructuration : chaque élément (BindingElement) est contrôlé séparément.
+        if (isDecl && !ts.isIdentifier(node.name)) { ts.forEachChild(node, visit); return; }
+        const t = checker.getTypeAtLocation(isDecl ? node.name : node);
         if (isAny(t)) {
           const ctx = ts.isExpression(node) ? checker.getContextualType(node) : undefined;
           if (!isUnknown(ctx)) report(node, 'expression de type `any`');
