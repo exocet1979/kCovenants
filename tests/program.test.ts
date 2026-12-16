@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import {
   compileProgram, entrySigScript, placeholderSigScript, programAbi, sourceVersion, checkImportedAbi, programOf, COMPILER, SIG_LEN,
 } from '../src/covenants/program.js';
-import { CONTRACT_SPECS } from '../src/covenants/specs.js';
+import { CONTRACT_SPECS } from '../src/covenants/specs.ts';
 import { SendError } from '../src/wallet/send.js';
 import { NETWORK } from './helpers/fixtures.ts';
 

@@ -17,7 +17,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const imp = (p) => import(pathToFileURL(path.join(root, p)).href);
 const kcc1 = await imp('src/covenants/kcc1.ts');
 const kcc2 = await imp('src/covenants/kcc2.ts');
-const { CONTRACT_SPECS } = await imp('src/covenants/specs.js');
+const { CONTRACT_SPECS } = await imp('src/covenants/specs.ts');
 const { hexToBytes: hb, bytesToHex: hx } = kcc1;
 
 let pass = 0;

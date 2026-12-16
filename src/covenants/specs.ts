@@ -17,9 +17,40 @@
 // - budget       : (version 2) computeBudget de l'entrée (transaction v1), mesuré sur testnet-10 avec marge.
 
 import { P2PK_SCHNORR } from './kcc2.ts';
+import type { StateDecl } from './kcc1.ts';
 
-const owner = (entries) => ({ role: 'owner', value: 'owner', scheme: P2PK_SCHNORR, entries });
-const recovery = (entries) => ({ role: 'recovery', value: 'recovery', scheme: P2PK_SCHNORR, entries });
+/** Effet d'une entrée sur la lignée Covenant ID (version 2). */
+export type Lineage = 'continue' | 'terminal' | 'change';
+/** Rôle d'autorité KCC-2 : valeur (racine nommée), schéma fixe, entrées qu'il autorise. */
+export interface AuthorityDecl {
+  readonly role: string;
+  readonly value: string;
+  readonly scheme: number;
+  readonly entries: readonly string[];
+}
+/** Racine nommée immuable (paramètre du constructeur) avec son type KCC-1. */
+export interface ImmutableDecl {
+  readonly name: string;
+  readonly type: string;
+  readonly annotation: string;
+}
+/** Déclaration statique d'un contrat (Program ABI KCC-1 / KCC-2). */
+export interface ContractSpec {
+  readonly file: string;
+  /** Source de chaque version du contrat (1 : d'origine, 2 : Covenant ID KIP-20). */
+  readonly files: Readonly<Record<number, string>>;
+  readonly lineage: Readonly<Record<string, Lineage>>;
+  readonly budget: Readonly<Record<string, number>>;
+  readonly contract: string;
+  /** Entrée → rôle autorisé. */
+  readonly entries: Readonly<Record<string, string>>;
+  readonly state: readonly StateDecl[];
+  readonly immutables: readonly ImmutableDecl[];
+  readonly authorities: readonly AuthorityDecl[];
+}
+
+const owner = (entries: readonly string[]): AuthorityDecl => ({ role: 'owner', value: 'owner', scheme: P2PK_SCHNORR, entries });
+const recovery = (entries: readonly string[]): AuthorityDecl => ({ role: 'recovery', value: 'recovery', scheme: P2PK_SCHNORR, entries });
 
 export const CONTRACT_SPECS = Object.freeze({
   timelock: {
@@ -101,4 +132,4 @@ export const CONTRACT_SPECS = Object.freeze({
     ],
     authorities: [owner(['spend']), { role: 'heir', value: 'heir', scheme: P2PK_SCHNORR, entries: ['claim'] }],
   },
-});
+} satisfies Record<string, ContractSpec>);
