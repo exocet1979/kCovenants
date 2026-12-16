@@ -18,5 +18,8 @@
     "@types/node": "^24.19.5",
     "typescript": "^5.9.3",
     "vite": "^8.4.2"
+  },
+  "dependencies": {
+    "jsqr": "1.4.0"
   }
 }
