@@ -7,7 +7,7 @@ import { formatKas, unitFor } from '../wallet/balance.ts';
 import {
   VAULT_SOURCE, sourceOf, buildVault, newVaultParams, vaultRecord, vaultState, roleOf, planUnvault, planComplete, planRecover,
   executeWithWallet, backupJson, importBackup, daaToMs,
-} from '../covenants/vault.js';
+} from '../covenants/vault.ts';
 import { saveVault, removeVault } from '../covenants/registry.js';
 import { longDate, relative } from './timelock.js';
 import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.js';

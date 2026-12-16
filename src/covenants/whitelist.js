@@ -20,7 +20,7 @@ import { withKeys } from '../wallet/wallet.ts';
 import { SendError, validateRecipient } from '../wallet/send.ts';
 import { formatKas, unitFor } from '../wallet/balance.ts';
 import { ownerPubkeyHex, OWNER } from './timelock.ts';
-import { pubkeyFromAddress, rawSignature, COMPILER } from './vault.js';
+import { pubkeyFromAddress, rawSignature, COMPILER } from './vault.ts';
 
 // Fins de ligne normalisées : le source est identique quel que soit le poste de build (Git convertit CRLF/LF).
 export const WHITELIST_SOURCES = Object.freeze({ 1: source.replace(/\r\n/g, '\n'), 2: sourceCid.replace(/\r\n/g, '\n') });

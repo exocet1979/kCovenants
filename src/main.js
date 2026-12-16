@@ -22,7 +22,7 @@ import { whitelistState } from './covenants/whitelist.js';
 import { createLimitUI, periodText } from './ui/limit.js';
 import { limitState } from './covenants/limit.js';
 import { createVaultUI, durationText } from './ui/vault.js';
-import { vaultState, daaToMs } from './covenants/vault.js';
+import { vaultState, daaToMs } from './covenants/vault.ts';
 import { networkTime } from './covenants/timelock.ts';
 import { formatKas, unitFor } from './wallet/balance.ts';
 import { BalanceTracker } from './wallet/balance.ts';

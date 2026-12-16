@@ -15,11 +15,14 @@ import { verifyProgram, verifySigScript, bytesToHex } from './kcc1.ts';
 import { schemeOf, checkAuthorityValue } from './kcc2.ts';
 import { SendError } from '../wallet/send.ts';
 import { CID_VERSION } from './kip20.ts';
+import type { ContractVersion } from './kip20.ts';
 import type { StateValue, VerifiedProgram } from './kcc1.ts';
 import type { ContractSpec, ImmutableDecl } from './specs.ts';
 import { prop } from '../util/json.ts';
 
 export const COMPILER = 'kaspanet/silverscript@7eb04634bfbae5350c1808efc7e34c4efa7f93af';
+/** Versions de contrat connues de l'app (1 : sans Covenant ID, 2 : avec). */
+const CONTRACT_VERSIONS: readonly ContractVersion[] = [1, CID_VERSION];
 export const SIG_LEN = 65; // KCC-1 `sig` : 64 octets Schnorr + 1 octet de sighash
 
 const verified = new Map<string, VerifiedProgram>(); // artefact JSON -> programme vérifié (l'artefact est déterministe pour des paramètres donnés)
@@ -166,11 +169,11 @@ export function programAbi(spec: ContractSpec, builds: readonly AbiBuild[], vers
  * Version du contrat d'une sauvegarde, déduite de son source : il doit être EXACTEMENT celui d'une des versions
  * connues de l'app (1 : sans Covenant ID, 2 : avec). Un champ `contractVersion` éventuel doit concorder.
  */
-export function sourceVersion(sources: Readonly<Record<number, string>>, backup: unknown): number {
+export function sourceVersion(sources: Readonly<Record<ContractVersion, string>>, backup: unknown): ContractVersion {
   const src = String(prop(backup, 'source') ?? '').replace(/\r\n/g, '\n');
-  const found = Object.entries(sources).find(([, s]) => s === src);
-  if (!found) throw new SendError('Le contrat de cette sauvegarde diffère de ceux de cette version de l’app. Import refusé.');
-  const version = Number(found[0]);
+  // Versions dans l'ordre croissant (celui d'Object.entries sur des clés entières) : la première qui concorde.
+  const version = CONTRACT_VERSIONS.find((v) => sources[v] === src);
+  if (version === undefined) throw new SendError('Le contrat de cette sauvegarde diffère de ceux de cette version de l’app. Import refusé.');
   const declared = prop(backup, 'contractVersion');
   if (declared !== undefined && Number(declared) !== version) {
     throw new SendError('Version de contrat incohérente dans cette sauvegarde. Import refusé.');

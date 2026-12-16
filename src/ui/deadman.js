@@ -7,7 +7,7 @@ import {
   DEADMAN_SOURCE, sourceOf, buildDeadman, newDeadmanParams, deadmanRecord, deadmanState, roleOf, planCheckin, planWithdraw, planClaim,
   executeWithWallet, backupJson, importBackup,
 } from '../covenants/deadman.js';
-import { daaToMs } from '../covenants/vault.js';
+import { daaToMs } from '../covenants/vault.ts';
 import { saveDeadman, removeDeadman } from '../covenants/registry.js';
 import { relative } from './timelock.js';
 import { shortAddr } from './vault.js';
