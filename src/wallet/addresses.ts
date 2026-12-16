@@ -11,32 +11,57 @@
 
 import { loadKaspa } from '../node/kaspa.ts';
 import { fetchActive } from '../history/indexer.ts';
+import type { RpcClient } from '../../vendor/kaspa/kaspa.js';
+import { parseJson, isRecord, prop } from '../util/json.ts';
 
 export const GAP_LIMIT = 20;
 const KEY = 'kc.addrbook.v1';
 
+/** Branche BIP44 : 0 = réception, 1 = rendu de monnaie. */
+export type AddressBranch = 'receive' | 'change';
+/** Adresse du wallet avec sa position dans l'arbre HD. */
+export interface AddressEntry { branch: AddressBranch; index: number; address: string }
+/** Index persistés d'un carnet (par wallet et par réseau). */
+export interface AddressIndexes { receiveNext: number; changeNext: number; lastUsedReceive: number; lastUsedChange: number }
+/** Wallet vu par le carnet : seule sa clé publique de compte sert. */
+export interface AddressBookWallet { readonly accountXpub: string }
+/** Requête de soldes utilisée pour la découverte (client RPC du nœud). */
+export type BalancesRpc = Pick<RpcClient, 'getBalancesByAddresses'>;
+
+/** Événement `change` du carnet : `rotatedFrom` = index de réception quitté par rotation automatique, ou null. */
+export class AddressBookEvent extends CustomEvent<{ rotatedFrom: number | null }> {}
+
+const BRANCHES: readonly AddressBranch[] = ['receive', 'change'];
+
 export class AddressBook extends EventTarget {
-  constructor(wallet, networkId) {
+  wallet: AddressBookWallet;
+  networkId: string;
+  storeKey: string;
+  idx: AddressIndexes;
+  cache: { receive: string[]; change: string[] };
+  discovering: boolean;
+
+  constructor(wallet: AddressBookWallet, networkId: string) {
     super();
     this.wallet = wallet;
     this.networkId = networkId;
     this.storeKey = `${wallet.accountXpub}|${networkId}`;
-    this.idx = { receiveNext: 0, changeNext: 0, lastUsedReceive: -1, lastUsedChange: -1, ...readStore()[this.storeKey] };
+    this.idx = storedIndexes(readStore()[this.storeKey]);
     this.cache = { receive: [], change: [] };
     this.discovering = false;
   }
 
-  _save() {
+  _save(): void {
     const all = readStore();
     all[this.storeKey] = this.idx;
     localStorage.setItem(KEY, JSON.stringify(all));
   }
 
-  /** @param {number|null} rotatedFrom index de réception quitté par rotation automatique, s'il y en a eu une */
-  _emit(rotatedFrom = null) { this.dispatchEvent(new CustomEvent('change', { detail: { rotatedFrom } })); }
+  /** @param rotatedFrom index de réception quitté par rotation automatique, s'il y en a eu une */
+  _emit(rotatedFrom: number | null = null): void { this.dispatchEvent(new AddressBookEvent('change', { detail: { rotatedFrom } })); }
 
   /** Dérive (et met en cache) les adresses [0, end) d'une branche. */
-  async _ensure(branch, end) {
+  async _ensure(branch: AddressBranch, end: number): Promise<void> {
     const have = this.cache[branch].length;
     if (end <= have) return;
     const { PublicKeyGenerator } = await loadKaspa();
@@ -51,29 +76,29 @@ export class AddressBook extends EventTarget {
     }
   }
 
-  get receiveEnd() { return Math.max(this.idx.lastUsedReceive, this.idx.receiveNext) + 1; }
+  get receiveEnd(): number { return Math.max(this.idx.lastUsedReceive, this.idx.receiveNext) + 1; }
   // L'adresse de rendu réservée (changeNext) est suivie aussi : le rendu d'un envoi y apparaît aussitôt.
-  get changeEnd() { return Math.max(this.idx.lastUsedChange, this.idx.changeNext) + 1; }
+  get changeEnd(): number { return Math.max(this.idx.lastUsedChange, this.idx.changeNext) + 1; }
 
   /** Prépare les adresses suivies. À appeler après construction et après chaque changement d'index. */
-  async init() {
+  async init(): Promise<this> {
     await this._ensure('receive', this.receiveEnd);
     await this._ensure('change', this.changeEnd);
     return this;
   }
 
   /** Adresses suivies (solde, abonnements, historique, entrées d'un envoi). */
-  tracked() {
-    const list = [];
+  tracked(): AddressEntry[] {
+    const list: AddressEntry[] = [];
     for (let i = 0; i < this.receiveEnd; i++) list.push({ branch: 'receive', index: i, address: this.cache.receive[i] });
     for (let i = 0; i < this.changeEnd; i++) list.push({ branch: 'change', index: i, address: this.cache.change[i] });
     return list;
   }
 
-  trackedAddresses() { return this.tracked().map((e) => e.address); }
+  trackedAddresses(): string[] { return this.tracked().map((e) => e.address); }
 
   /** Retrouve branche et index d'une de nos adresses (null si elle n'est pas à nous). */
-  lookup(address) {
+  lookup(address: string): AddressEntry | null {
     let i = this.cache.receive.indexOf(address);
     if (i >= 0) return { branch: 'receive', index: i, address };
     i = this.cache.change.indexOf(address);
@@ -81,15 +106,15 @@ export class AddressBook extends EventTarget {
     return null;
   }
 
-  get currentReceive() { return { branch: 'receive', index: this.idx.receiveNext, address: this.cache.receive[this.idx.receiveNext] }; }
+  get currentReceive(): AddressEntry { return { branch: 'receive', index: this.idx.receiveNext, address: this.cache.receive[this.idx.receiveNext] }; }
 
   /** Adresse de rendu à utiliser pour le prochain envoi (réservée, pas encore consommée). */
-  get changeAddress() { return { branch: 'change', index: this.idx.changeNext, address: this.cache.change[this.idx.changeNext] }; }
+  get changeAddress(): AddressEntry { return { branch: 'change', index: this.idx.changeNext, address: this.cache.change[this.idx.changeNext] }; }
 
   /** On peut générer une nouvelle adresse tant qu'on ne dépasse pas la limite d'écart. */
-  get canNewReceive() { return this.idx.receiveNext + 1 - this.idx.lastUsedReceive < GAP_LIMIT; }
+  get canNewReceive(): boolean { return this.idx.receiveNext + 1 - this.idx.lastUsedReceive < GAP_LIMIT; }
 
-  async newReceiveAddress() {
+  async newReceiveAddress(): Promise<AddressEntry> {
     if (!this.canNewReceive) throw new Error(`Limite atteinte : ${GAP_LIMIT} adresses inutilisées d'affilée. Utilisez d'abord l'adresse actuelle.`);
     this.idx.receiveNext += 1;
     this._save();
@@ -101,9 +126,9 @@ export class AddressBook extends EventTarget {
   /**
    * Rotation automatique : si l'adresse de réception affichée (ou une plus récente) a déjà été utilisée,
    * on passe à la première adresse jamais utilisée. Les anciennes adresses restent suivies et valides.
-   * @returns {number|null} index de l'adresse quittée, ou null si rien n'a changé
+   * @returns index de l'adresse quittée, ou null si rien n'a changé
    */
-  _rotateReceive() {
+  _rotateReceive(): number | null {
     if (this.idx.lastUsedReceive < this.idx.receiveNext) return null;
     const from = this.idx.receiveNext;
     this.idx.receiveNext = this.idx.lastUsedReceive + 1;
@@ -111,7 +136,7 @@ export class AddressBook extends EventTarget {
   }
 
   /** Après un envoi diffusé qui a créé une sortie de rendu : passer à l'adresse de rendu suivante. */
-  async commitChange() {
+  async commitChange(): Promise<void> {
     this.idx.lastUsedChange = Math.max(this.idx.lastUsedChange, this.idx.changeNext);
     this.idx.changeNext += 1;
     this._save();
@@ -120,7 +145,7 @@ export class AddressBook extends EventTarget {
   }
 
   /** Signale les adresses vues avec des fonds ou de l'activité. */
-  async markUsed(addresses) {
+  async markUsed(addresses: Iterable<string>): Promise<boolean> {
     let changed = false;
     for (const a of addresses) {
       const e = this.lookup(a);
@@ -142,15 +167,15 @@ export class AddressBook extends EventTarget {
   /**
    * Découverte des adresses utilisées : on avance par lots jusqu'à trouver GAP_LIMIT adresses consécutives
    * sans fonds (nœud) ni activité passée (indexeur, si autorisé).
-   * @returns {Promise<{ receive: number, change: number }>} derniers index utilisés trouvés
+   * @returns derniers index utilisés trouvés, ou null si une découverte est déjà en cours
    */
-  async discover({ rpc, useIndexer }) {
+  async discover({ rpc, useIndexer }: { rpc: BalancesRpc | null; useIndexer: boolean }): Promise<Record<AddressBranch, number> | null> {
     if (this.discovering) return null;
     this.discovering = true;
     this._emit();
     try {
-      const found = {};
-      for (const branch of ['receive', 'change']) {
+      const found: Record<AddressBranch, number> = { receive: -1, change: -1 };
+      for (const branch of BRANCHES) {
         let lastUsed = -1;
         let start = 0;
         for (;;) {
@@ -180,8 +205,10 @@ export class AddressBook extends EventTarget {
 }
 
 /** Adresses du lot ayant des fonds (nœud) ou un historique (indexeur, si autorisé). */
-async function usedAmong(addresses, { rpc, useIndexer, networkId }) {
-  const used = new Set();
+async function usedAmong(addresses: string[], { rpc, useIndexer, networkId }: { rpc: BalancesRpc | null; useIndexer: boolean; networkId: string }): Promise<Set<string>> {
+  const used = new Set<string>();
+  // Sans client RPC (nœud déconnecté), l'appel échouait de la même façon : la découverte s'interrompt.
+  if (!rpc) throw new TypeError('Client RPC absent : découverte impossible.');
   const { entries } = await rpc.getBalancesByAddresses({ addresses });
   for (const e of entries) {
     if (BigInt(e.balance ?? 0n) > 0n) used.add(e.address?.toString?.() ?? String(e.address));
@@ -194,21 +221,35 @@ async function usedAmong(addresses, { rpc, useIndexer, networkId }) {
   return used;
 }
 
-function readStore() {
+/** Index enregistrés pour un carnet : valeurs numériques stockées, sinon valeurs initiales. */
+function storedIndexes(v: unknown): AddressIndexes {
+  const num = (key: keyof AddressIndexes, fallback: number): number => {
+    const x = prop(v, key);
+    return typeof x === 'number' ? x : fallback;
+  };
+  return {
+    receiveNext: num('receiveNext', 0),
+    changeNext: num('changeNext', 0),
+    lastUsedReceive: num('lastUsedReceive', -1),
+    lastUsedChange: num('lastUsedChange', -1),
+  };
+}
+
+function readStore(): Record<string, unknown> {
   try {
-    const v = JSON.parse(localStorage.getItem(KEY) || '{}');
-    return v && typeof v === 'object' ? v : {};
+    const v = parseJson(localStorage.getItem(KEY) || '{}');
+    return isRecord(v) ? { ...v } : {};
   } catch {
     return {};
   }
 }
 
-export function clearAddressBook(wallet) {
+export function clearAddressBook(wallet: AddressBookWallet): void {
   const all = readStore();
   for (const k of Object.keys(all)) if (k.startsWith(`${wallet.accountXpub}|`)) delete all[k];
   localStorage.setItem(KEY, JSON.stringify(all));
 }
 
-export function branchLabel(e) {
+export function branchLabel(e: { readonly branch: string; readonly index: number }): string {
   return e.branch === 'receive' ? `Réception n° ${e.index}` : `Rendu n° ${e.index}`;
 }

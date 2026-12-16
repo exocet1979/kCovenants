@@ -11,7 +11,7 @@ import { createSendScreen } from './ui/send.js';
 import { loadSettings, saveSettings } from './settings.ts';
 import { loadWallet, deleteWallet, listWallets, setActiveWallet } from './wallet/wallet.js';
 import { createWalletsScreen } from './ui/wallets.js';
-import { AddressBook, clearAddressBook } from './wallet/addresses.js';
+import { AddressBook, clearAddressBook } from './wallet/addresses.ts';
 import { createAddressesScreen } from './ui/addresses.js';
 import { createTimeLockUI, relative } from './ui/timelock.js';
 import { listLocks, listVaults, listLimits, listWhitelists, listDeadmen } from './covenants/registry.js';

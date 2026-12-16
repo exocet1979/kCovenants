@@ -1,6 +1,6 @@
 // Environnement de test : wallet de test chiffré dans le localStorage en mémoire, carnet d'adresses, UTXO fictives.
 import { createWallet, loadWallet } from '../../src/wallet/wallet.js';
-import { AddressBook } from '../../src/wallet/addresses.js';
+import { AddressBook } from '../../src/wallet/addresses.ts';
 import { loadKaspa } from '../../src/node/kaspa.ts';
 import { TEST_PHRASE, TEST_PASSWORD, NETWORK, resetStorage, txid } from './fixtures.ts';
 

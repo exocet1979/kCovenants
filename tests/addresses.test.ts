@@ -1,7 +1,7 @@
 // Non-régression du carnet d'adresses HD (src/wallet/addresses) : suivi, rotation, rendu de monnaie, découverte.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { AddressBook, GAP_LIMIT, branchLabel, clearAddressBook } from '../src/wallet/addresses.js';
+import { AddressBook, GAP_LIMIT, branchLabel, clearAddressBook } from '../src/wallet/addresses.ts';
 import { NETWORK, GOLDEN, resetStorage } from './helpers/fixtures.ts';
 import { setupWallet } from './helpers/wallet-env.ts';
 
@@ -65,5 +65,16 @@ test('découverte : soldes du nœud, limite d’écart', async () => {
   assert.deepEqual(await book.discover({ rpc, useIndexer: false }), { receive: 2, change: 1 });
   assert.deepEqual(batches, [20, 20, 20, 20]);
   assert.deepEqual(book.idx, { receiveNext: 3, changeNext: 2, lastUsedReceive: 2, lastUsedChange: 1 });
+  assert.equal(book.discovering, false);
+});
+
+test('stockage des index : partiel, corrompu ; découverte sans nœud', async () => {
+  const { wallet } = await setupWallet();
+  localStorage.setItem('kc.addrbook.v1', JSON.stringify({ [`${wallet.accountXpub}|${NETWORK}`]: { receiveNext: 3, lastUsedChange: 1 } }));
+  assert.deepEqual(new AddressBook(wallet, NETWORK).idx, { receiveNext: 3, changeNext: 0, lastUsedReceive: -1, lastUsedChange: 1 });
+  localStorage.setItem('kc.addrbook.v1', '{corrompu');
+  assert.deepEqual(new AddressBook(wallet, NETWORK).idx, { receiveNext: 0, changeNext: 0, lastUsedReceive: -1, lastUsedChange: -1 });
+  const book = await new AddressBook(wallet, NETWORK).init();
+  await assert.rejects(book.discover({ rpc: null, useIndexer: false }), TypeError);
   assert.equal(book.discovering, false);
 });
