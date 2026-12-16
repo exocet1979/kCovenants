@@ -2,28 +2,47 @@
 import { formatKas, unitFor } from '../wallet/balance.ts';
 import { explorerTxUrl, indexerHost } from '../history/indexer.ts';
 import { escapeHtml } from './status.ts';
+import { el as find } from './dom.ts';
+import type { HistoryItem, HistoryState } from '../history/history.ts';
+import { dateArg } from '../util/json.ts';
 
-const ICON = {
+type Direction = HistoryItem['direction'];
+
+export interface HistoryView {
+  update(state: HistoryState, opts: { hasWallet: boolean }): void;
+}
+
+/** `target.closest(selector)` pour la cible d'un événement (null si ce n'est pas un élément). */
+const closestOf = (target: EventTarget | null, selector: string): Element | null => (target instanceof Element ? target.closest(selector) : null);
+
+const ICON: Readonly<Record<Direction, string>> = {
   in: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 7 7 17M15 17H7V9"/></svg>',
   out: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg>',
   self: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3M18 3v4h-4M6 21v-4h4"/></svg>',
 };
 
-const LABEL = { in: 'Reçu', out: 'Envoyé', self: 'Vers moi-même' };
+const LABEL: Readonly<Record<Direction, string>> = { in: 'Reçu', out: 'Envoyé', self: 'Vers moi-même' };
 
-export function mountHistory({ listEl, sourceEl, getNetworkId, onLoadMore, onRetry, onOpenSettings }) {
+export function mountHistory({ listEl, sourceEl, getNetworkId, onLoadMore, onRetry, onOpenSettings }: {
+  listEl: HTMLElement;
+  sourceEl: HTMLElement;
+  getNetworkId: () => string;
+  onLoadMore: () => void;
+  onRetry: () => void;
+  onOpenSettings: () => void;
+}): HistoryView {
   const detail = createDetailSheet(document.body, getNetworkId);
-  let items = [];
+  let items: HistoryItem[] = [];
 
   listEl.addEventListener('click', (e) => {
-    const row = e.target.closest('[data-txid]');
-    if (row) { detail.open(items.find((i) => i.txid === row.dataset.txid)); return; }
-    if (e.target.closest('[data-more]')) onLoadMore();
-    if (e.target.closest('[data-settings]')) onOpenSettings();
+    const row = closestOf(e.target, '[data-txid]');
+    if (row instanceof HTMLElement) { detail.open(items.find((i) => i.txid === row.dataset.txid)); return; }
+    if (closestOf(e.target, '[data-more]')) onLoadMore();
+    if (closestOf(e.target, '[data-settings]')) onOpenSettings();
   });
 
   return {
-    update(state, { hasWallet }) {
+    update(state: HistoryState, { hasWallet }: { hasWallet: boolean }) {
       items = state.items ?? [];
       const net = getNetworkId();
       const unit = unitFor(net);
@@ -53,7 +72,7 @@ export function mountHistory({ listEl, sourceEl, getNetworkId, onLoadMore, onRet
   };
 }
 
-function row(t, unit) {
+function row(t: HistoryItem, unit: string): string {
   const sign = t.direction === 'in' ? '+' : t.direction === 'out' ? '−' : '';
   const amount = t.direction === 'self' ? (t.fee != null ? `−${formatKas(t.fee)}` : '—') : `${sign}${formatKas(t.amount)}`;
   const status = t.confirmed === false ? '<span class="tx-badge pending">En attente</span>'
@@ -70,7 +89,7 @@ function row(t, unit) {
     </button></li>`;
 }
 
-function createDetailSheet(root, getNetworkId) {
+function createDetailSheet(root: HTMLElement, getNetworkId: () => string): { open(t: HistoryItem | undefined): void } {
   const el = document.createElement('div');
   el.className = 'sheet';
   el.hidden = true;
@@ -88,13 +107,13 @@ function createDetailSheet(root, getNetworkId) {
       <section class="card review" data-body></section>
     </div>`;
   root.appendChild(el);
-  const body = el.querySelector('[data-body]');
+  const body = find(el, '[data-body]', HTMLElement);
   const close = () => { el.hidden = true; };
-  el.querySelector('[data-close]').addEventListener('click', close);
+  find(el, '[data-close]', HTMLElement).addEventListener('click', close);
   el.addEventListener('click', (e) => { if (e.target === el) close(); });
 
   return {
-    open(t) {
+    open(t: HistoryItem | undefined) {
       if (!t) return;
       const net = getNetworkId();
       const unit = unitFor(net);
@@ -120,17 +139,18 @@ function createDetailSheet(root, getNetworkId) {
         ${explorer ? `<a class="btn btn-primary btn-block" href="${escapeHtml(explorer)}" target="_blank" rel="noopener noreferrer">Voir dans l’explorateur</a>` : ''}
         ${t.source !== 'local' ? '<p class="hint">Données fournies par un indexeur public : elles servent à l’affichage uniquement.</p>' : ''}
       `;
-      body.querySelector('[data-copy]').addEventListener('click', async (e) => {
-        try { await navigator.clipboard.writeText(t.txid); e.target.textContent = 'Copié ✓'; } catch { /* ignore */ }
+      const copy = find(body, '[data-copy]', HTMLElement); // e.target : le bouton (texte seul)
+      copy.addEventListener('click', async () => {
+        try { await navigator.clipboard.writeText(String(t.txid)); copy.textContent = 'Copié ✓'; } catch { /* ignore */ }
       });
       el.hidden = false;
     },
   };
 }
 
-function formatDate(ms, long = false) {
+function formatDate(ms: unknown, long = false): string {
   if (!ms) return '—';
-  const d = new Date(ms);
+  const d = new Date(dateArg(ms));
   const today = new Date();
   if (!long && d.toDateString() === today.toDateString()) {
     return `Aujourd’hui ${d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`;
@@ -140,7 +160,7 @@ function formatDate(ms, long = false) {
     : { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
 
-function shortAddr(a) {
+function shortAddr(a: unknown): unknown {
   const [p, b] = String(a).split(':');
   return b ? `${p}:${b.slice(0, 6)}…${b.slice(-4)}` : a;
 }

@@ -30,7 +30,7 @@ import { PriceFeed } from './wallet/price.ts';
 import { HistoryService } from './history/history.ts';
 import { recordSend } from './history/local.ts';
 import { indexerHost } from './history/indexer.ts';
-import { mountHistory } from './ui/history.js';
+import { mountHistory } from './ui/history.ts';
 
 initTheme();
 const app = document.getElementById('app');
