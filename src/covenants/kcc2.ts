@@ -15,6 +15,15 @@
 // KCC-2 §2.4 permet un schéma fixe ; les déclarations complètes (rôle, champ, schéma, règles) sont dans specs.js.
 
 import { blake3, blake2b256, hexToBytes, bytesToHex } from './kcc1.ts';
+import type { StateValue } from './kcc1.ts';
+
+/** Schéma d'autorité standard KCC-2 : octet, nom, type et longueur de la valeur d'autorité. */
+export interface AuthorityScheme {
+  readonly byte: number;
+  readonly name: string;
+  readonly valueType: string;
+  readonly valueLen: number;
+}
 
 export const P2PK_SCHNORR = 0x00;
 export const P2PKH_SCHNORR = 0x01;
@@ -22,7 +31,7 @@ export const P2PKH_ECDSA = 0x02;
 export const P2SH = 0x03;
 export const COVENANT_ID = 0x04;
 
-const SCHEMES = Object.freeze({
+const SCHEMES: Readonly<Partial<Record<number, AuthorityScheme>>> = Object.freeze({
   [P2PK_SCHNORR]: Object.freeze({ byte: P2PK_SCHNORR, name: 'p2pk-schnorr/v1', valueType: 'pubkey', valueLen: 32 }),
   [P2PKH_SCHNORR]: Object.freeze({ byte: P2PKH_SCHNORR, name: 'p2pkh-schnorr/v1', valueType: 'byte[32]', valueLen: 32 }),
   [P2PKH_ECDSA]: Object.freeze({ byte: P2PKH_ECDSA, name: 'p2pkh-ecdsa/v1', valueType: 'byte[32]', valueLen: 32 }),
@@ -31,7 +40,7 @@ const SCHEMES = Object.freeze({
 });
 
 /** Description d'un schéma standard ; rejette les octets réservés (0x05–0x7f) et personnalisés inconnus. */
-export function schemeOf(byte) {
+export function schemeOf(byte: number): AuthorityScheme {
   if (!Number.isInteger(byte) || byte < 0 || byte > 0xff) throw new Error('KCC-2 : octet de schéma invalide.');
   const s = SCHEMES[byte];
   if (s) return s;
@@ -40,7 +49,7 @@ export function schemeOf(byte) {
 }
 
 /** Vérifie le type et la longueur exacte d'une valeur d'autorité (hex) pour un schéma. */
-export function checkAuthorityValue(byte, valueHex) {
+export function checkAuthorityValue(byte: number, valueHex: StateValue): string {
   const s = schemeOf(byte);
   const b = hexToBytes(String(valueHex).toLowerCase());
   if (b.length !== s.valueLen) throw new Error(`KCC-2 : une valeur ${s.name} fait exactement ${s.valueLen} octets.`);
@@ -51,7 +60,7 @@ export function checkAuthorityValue(byte, valueHex) {
  * Valeur d'autorité d'un schéma à partir de son matériau :
  * clé publique (0x00, 0x01 : 32 o ; 0x02 : 33 o compressée), redeem script R (0x03) ou Covenant ID (0x04).
  */
-export function authorityValue(byte, materialHex) {
+export function authorityValue(byte: number, materialHex: string): string {
   const m = hexToBytes(String(materialHex).toLowerCase());
   switch (schemeOf(byte).byte) {
     case P2PK_SCHNORR: if (m.length !== 32) throw new Error('KCC-2 : clé Schnorr de 32 octets attendue.'); return bytesToHex(m);

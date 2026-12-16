@@ -12,7 +12,7 @@
 import { loadKaspa } from '../node/kaspa.js';
 import { loadSilver } from './silver.js';
 import { verifyProgram, verifySigScript, bytesToHex } from './kcc1.ts';
-import { schemeOf, checkAuthorityValue } from './kcc2.js';
+import { schemeOf, checkAuthorityValue } from './kcc2.ts';
 import { SendError } from '../wallet/send.js';
 import { CID_VERSION } from './kip20.js';
 

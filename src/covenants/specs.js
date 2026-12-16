@@ -16,7 +16,7 @@
 //                  le contrat peuvent être liés).
 // - budget       : (version 2) computeBudget de l'entrée (transaction v1), mesuré sur testnet-10 avec marge.
 
-import { P2PK_SCHNORR } from './kcc2.js';
+import { P2PK_SCHNORR } from './kcc2.ts';
 
 const owner = (entries) => ({ role: 'owner', value: 'owner', scheme: P2PK_SCHNORR, entries });
 const recovery = (entries) => ({ role: 'recovery', value: 'recovery', scheme: P2PK_SCHNORR, entries });
