@@ -1,7 +1,7 @@
 // Non-régression du carnet d'adresses HD (src/wallet/addresses) : suivi, rotation, rendu de monnaie, découverte.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { AddressBook, GAP_LIMIT, branchLabel, clearAddressBook } from '../src/wallet/addresses.ts';
+import { AddressBook, AddressBookEvent, GAP_LIMIT, branchLabel, clearAddressBook } from '../src/wallet/addresses.ts';
 import { NETWORK, GOLDEN, resetStorage } from './helpers/fixtures.ts';
 import { setupWallet } from './helpers/wallet-env.ts';
 
@@ -25,7 +25,7 @@ test('état initial et adresses suivies', async () => {
 test('nouvelle adresse, rotation automatique, rendu, persistance', async () => {
   const { wallet, book } = await setupWallet();
   const rotations: unknown[] = [];
-  book.addEventListener('change', (e) => { if (e instanceof CustomEvent) rotations.push(e.detail.rotatedFrom); });
+  book.addEventListener('change', (e) => { if (e instanceof AddressBookEvent) rotations.push(e.detail.rotatedFrom); });
   assert.deepEqual(await book.newReceiveAddress(), { branch: 'receive', index: 1, address: GOLDEN.receive[1] });
   assert.equal(await book.markUsed([GOLDEN.receive[1], 'inconnue']), true);
   assert.equal(book.idx.lastUsedReceive, 1);
@@ -54,7 +54,7 @@ test('limite d’écart', async () => {
 
 test('découverte : soldes du nœud, limite d’écart', async () => {
   const { book } = await setupWallet();
-  const funded = new Set([GOLDEN.receive[2], GOLDEN.change[1]]);
+  const funded = new Set<string>([GOLDEN.receive[2], GOLDEN.change[1]]);
   const batches: number[] = [];
   const rpc = {
     getBalancesByAddresses: async ({ addresses }: { addresses: string[] }) => {

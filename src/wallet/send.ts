@@ -92,7 +92,12 @@ export interface FeeTier {
 }
 
 /** Paliers de frais proposés par le nœud (sompi / gramme de masse). Les taux aberrants sont écartés. */
-export async function getFeeTiers(rpc: Pick<RpcClient, 'getFeeEstimate'>): Promise<FeeTier[]> {
+/** Estimation des frais : la méthode du client RPC du nœud (RpcClient s'y conforme), réponse lue comme donnée non fiable. */
+export interface FeeEstimateRpc {
+  getFeeEstimate(request: Record<string, never>): Promise<{ readonly estimate: unknown }>;
+}
+
+export async function getFeeTiers(rpc: FeeEstimateRpc): Promise<FeeTier[]> {
   // Réponse du nœud (souvent public) : lue comme donnée non fiable.
   const estimate: unknown = (await rpc.getFeeEstimate({})).estimate;
   const pick = (b: unknown, id: FeeTierId, label: string): FeeTier | null => {

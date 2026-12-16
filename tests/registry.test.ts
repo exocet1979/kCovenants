@@ -4,10 +4,11 @@ import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import * as R from '../src/covenants/registry.ts';
 import { resetStorage } from './helpers/fixtures.ts';
+import { parseJson } from '../src/util/json.ts';
 
 beforeEach(resetStorage);
 
-const raw = (key: string): unknown => JSON.parse(localStorage.getItem(key) ?? 'null');
+const raw = (key: string): unknown => parseJson(localStorage.getItem(key) ?? 'null');
 
 const KINDS = [
   { key: 'kc.timelocks.v1', list: R.listLocks, save: R.saveLock, remove: R.removeLock },
@@ -20,12 +21,15 @@ const KINDS = [
 for (const k of KINDS) {
   test(`${k.key} : ajout, fusion, compartiments, suppression`, () => {
     assert.deepEqual(k.list('w1', 'testnet-10'), []);
-    k.save('w1', 'testnet-10', { address: 'a', label: 'x', n: 1 });
+    // Fiches avec des champs quelconques (le registre les conserve tels quels).
+    const first = { address: 'a', label: 'x', n: 1 };
+    k.save('w1', 'testnet-10', first);
     k.save('w1', 'testnet-10', { address: 'b' });
     k.save('w1', 'mainnet', { address: 'a' });
     k.save('w2', 'testnet-10', { address: 'c' });
     // Fusion : les champs existants restent, les nouveaux l'emportent, l'ordre est conservé.
-    k.save('w1', 'testnet-10', { address: 'a', n: 2 });
+    const update = { address: 'a', n: 2 };
+    k.save('w1', 'testnet-10', update);
     assert.deepEqual(k.list('w1', 'testnet-10'), [{ address: 'a', label: 'x', n: 2 }, { address: 'b' }]);
     assert.deepEqual(raw(k.key), {
       'testnet-10|w1': [{ address: 'a', label: 'x', n: 2 }, { address: 'b' }],
@@ -63,7 +67,8 @@ for (const k of KINDS) {
     // Éléments quelconques conservés tels quels ; seul l'élément de même adresse est fusionné.
     localStorage.setItem(k.key, JSON.stringify({ 'testnet-10|w1': [1, 'a', [], { address: 'a', x: 1 }] }));
     assert.deepEqual(k.list('w1', 'testnet-10'), [1, 'a', [], { address: 'a', x: 1 }]);
-    k.save('w1', 'testnet-10', { address: 'a', y: 2 });
+    const extra = { address: 'a', y: 2 };
+    k.save('w1', 'testnet-10', extra);
     assert.deepEqual(k.list('w1', 'testnet-10'), [1, 'a', [], { address: 'a', x: 1, y: 2 }]);
     k.remove('w1', 'testnet-10', 'a');
     assert.deepEqual(k.list('w1', 'testnet-10'), [1, 'a', []]);

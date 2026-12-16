@@ -11,12 +11,13 @@ import { vaultRecord } from '../src/covenants/vault.ts';
 import { limitRecord } from '../src/covenants/limit.ts';
 import { whitelistRecord } from '../src/covenants/whitelist.ts';
 import { deadmanRecord } from '../src/covenants/deadman.ts';
+import { parseJson } from '../src/util/json.ts';
 
 const A = 'kaspatest:qqcontrat';
 const PK1 = 'aa'.repeat(32);
 const PK2 = 'bb'.repeat(32);
 // Passage par JSON, comme dans le registre : les undefined disparaissent, les bigint n'y sont jamais.
-const stored = (v: object): unknown => JSON.parse(JSON.stringify(v));
+const stored = (v: unknown): unknown => parseJson(JSON.stringify(v));
 const without = (v: object, key: string): unknown => Object.fromEntries(Object.entries(v).filter(([k]) => k !== key));
 
 test('time-lock : fiches écrites par l\'app acceptées, fiches abîmées refusées', () => {

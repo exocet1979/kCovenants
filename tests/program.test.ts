@@ -6,15 +6,17 @@ import { readFileSync } from 'node:fs';
 import {
   compileProgram, entrySigScript, placeholderSigScript, programAbi, sourceVersion, checkImportedAbi, programOf, COMPILER, SIG_LEN,
 } from '../src/covenants/program.ts';
+import type { CtorArg } from '../src/covenants/program.ts';
 import { CONTRACT_SPECS } from '../src/covenants/specs.ts';
 import { SendError } from '../src/wallet/send.ts';
 import { NETWORK } from './helpers/fixtures.ts';
+import { parseJson } from '../src/util/json.ts';
 
 const src = (f: string) => readFileSync(new URL(`../src/covenants/${f}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const k1 = '79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798';
 const k2 = 'c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5';
-const bytes = (h: string) => ({ kind: 'bytes', value: Array.from(Buffer.from(h, 'hex')) });
-const int = (value: number) => ({ kind: 'int', value });
+const bytes = (h: string): CtorArg => ({ kind: 'bytes', value: Array.from(Buffer.from(h, 'hex')) });
+const int = (value: number): CtorArg => ({ kind: 'int', value });
 
 test('compilation et vérification d’un contrat sans état (TimeLock v1)', async () => {
   const spec = CONTRACT_SPECS.timelock;
@@ -38,7 +40,7 @@ test('compilation et vérification d’un contrat sans état (TimeLock v1)', asy
 
 test('contrat à état (RecoveryVault v2) : ABI KCC-1 / KCC-2 / KIP-20', async () => {
   const spec = CONTRACT_SPECS.vault;
-  const args = (u: boolean) => [bytes(k1), bytes(k2), int(36_000), int(1_000_000), { kind: 'bool', value: u }];
+  const args = (u: boolean): CtorArg[] => [bytes(k1), bytes(k2), int(36_000), int(1_000_000), { kind: 'bool', value: u }];
   const builds = [await compileProgram(spec, src(spec.files[2]), args(false), NETWORK), await compileProgram(spec, src(spec.files[2]), args(true), NETWORK)];
   assert.notEqual(builds[0].address, builds[1].address);
   const abi = programAbi(spec, builds, 2);
@@ -47,7 +49,7 @@ test('contrat à état (RecoveryVault v2) : ABI KCC-1 / KCC-2 / KIP-20', async (
   assert.equal(abi.contract, 'RecoveryVault');
   assert.deepEqual(abi.kcc1.entrypoints.map((e: { signature: string }) => e.signature).sort(), ['complete(sig)', 'recover(sig)', 'unvault(sig)']);
   assert.deepEqual(abi.kcc1.instances.map((i: { state: unknown }) => i.state), [{ unvaulting: false }, { unvaulting: true }]);
-  assert.deepEqual(abi.kcc2.authorities.map((a: { role: string; scheme_byte: string; value: string }) => [a.role, a.scheme_byte, a.value]), [['owner', '0x00', k1], ['recovery', '0x00', k2]]);
+  assert.deepEqual(abi.kcc2.authorities.map((a) => [a.role, a.scheme_byte, a.value]), [['owner', '0x00', k1], ['recovery', '0x00', k2]]);
   assert.deepEqual(abi.kip20?.entrypoints, [
     { name: 'unvault', lineage: 'continue', compute_budget: 10 },
     { name: 'complete', lineage: 'terminal', compute_budget: 10 },
@@ -58,10 +60,10 @@ test('contrat à état (RecoveryVault v2) : ABI KCC-1 / KCC-2 / KIP-20', async (
   assert.equal('kip20' in v1abi, false);
 
   checkImportedAbi(undefined, abi);
-  checkImportedAbi(JSON.parse(JSON.stringify(abi)), abi);
-  const tampered = JSON.parse(JSON.stringify(abi));
-  tampered.kcc2.authorities[1].value = k1;
-  assert.throws(() => checkImportedAbi(tampered, abi), /ne correspond pas au contrat recompilé/);
+  checkImportedAbi(parseJson(JSON.stringify(abi)), abi);
+  // Sauvegarde dont la clé de récupération a été remplacée par celle du propriétaire.
+  const tampered = { ...abi, kcc2: { ...abi.kcc2, authorities: abi.kcc2.authorities.map((a, i) => (i === 1 ? { ...a, value: k1 } : a)) } };
+  assert.throws(() => checkImportedAbi(parseJson(JSON.stringify(tampered)), abi), /ne correspond pas au contrat recompilé/);
 });
 
 test('version du contrat d’une sauvegarde', () => {

@@ -11,7 +11,7 @@
 
 import { loadKaspa } from '../node/kaspa.ts';
 import { fetchActive } from '../history/indexer.ts';
-import type { RpcClient } from '../../vendor/kaspa/kaspa.js';
+import type { Address } from '../../vendor/kaspa/kaspa.js';
 import { parseJson, isRecord, prop } from '../util/json.ts';
 
 export const GAP_LIMIT = 20;
@@ -25,8 +25,15 @@ export interface AddressEntry { branch: AddressBranch; index: number; address: s
 export interface AddressIndexes { receiveNext: number; changeNext: number; lastUsedReceive: number; lastUsedChange: number }
 /** Wallet vu par le carnet : seule sa clé publique de compte sert. */
 export interface AddressBookWallet { readonly accountXpub: string }
-/** Requête de soldes utilisée pour la découverte (client RPC du nœud). */
-export type BalancesRpc = Pick<RpcClient, 'getBalancesByAddresses'>;
+/** Réponse de getBalancesByAddresses, telle que le code la lit (adresse en objet Address ou en texte). */
+export interface BalancesResponse {
+  readonly entries: readonly { readonly address: string | Address; readonly balance: bigint }[];
+}
+
+/** Requête de soldes utilisée pour la découverte : la méthode du client RPC du nœud (RpcClient s'y conforme). */
+export interface BalancesRpc {
+  getBalancesByAddresses(request: { addresses: string[] }): Promise<BalancesResponse>;
+}
 
 /** Événement `change` du carnet : `rotatedFrom` = index de réception quitté par rotation automatique, ou null. */
 export class AddressBookEvent extends CustomEvent<{ rotatedFrom: number | null }> {}

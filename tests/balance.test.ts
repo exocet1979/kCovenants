@@ -1,7 +1,7 @@
 // Non-régression du suivi de solde (src/wallet/balance).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BalanceTracker, BalanceStatus, formatKas, unitFor, SOMPI_PER_KAS } from '../src/wallet/balance.ts';
+import { BalanceTracker, BalanceEvent, BalanceStatus, formatKas, unitFor, SOMPI_PER_KAS } from '../src/wallet/balance.ts';
 import { Status } from '../src/node/connection.ts';
 
 test('formatage des montants', () => {
@@ -41,7 +41,7 @@ test('suivi : abonnements, total, adresses financées, erreurs', async () => {
   const c = new FakeConnection();
   const t = new BalanceTracker(c);
   const events: string[] = [];
-  t.addEventListener('change', (e) => { if (e instanceof CustomEvent) events.push(e.detail.status); });
+  t.addEventListener('change', (e) => { if (e instanceof BalanceEvent) events.push(e.detail.status); });
   assert.equal(t.state.status, BalanceStatus.NONE);
 
   c.balances.set('a', 5n).set('b', 7n);

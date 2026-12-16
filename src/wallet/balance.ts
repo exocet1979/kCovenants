@@ -7,6 +7,7 @@
 
 import { Status } from '../node/connection.ts';
 import type { RpcClient } from '../../vendor/kaspa/kaspa.js';
+import type { BalancesRpc } from './addresses.ts';
 import { prop, eventDetail, errorMessage } from '../util/json.ts';
 
 export const BalanceStatus = Object.freeze({
@@ -36,7 +37,7 @@ export interface BalanceState {
 export interface BalanceSource extends EventTarget {
   readonly isReady: boolean;
   readonly state: { readonly status: string; readonly info?: { readonly hasUtxoIndex: boolean } | null };
-  readonly rpc: Pick<RpcClient, 'subscribeUtxosChanged' | 'unsubscribeUtxosChanged' | 'getBalancesByAddresses'> | null;
+  readonly rpc: (Pick<RpcClient, 'subscribeUtxosChanged' | 'unsubscribeUtxosChanged'> & BalancesRpc) | null;
 }
 
 /** Événement `change` du suivi de solde : un CustomEvent dont le détail est l'état. */

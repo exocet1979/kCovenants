@@ -3,7 +3,7 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { recordSend, localEntries, clearLocalHistory } from '../src/history/local.ts';
-import { HistoryService } from '../src/history/history.ts';
+import { HistoryService, HistoryEvent } from '../src/history/history.ts';
 import { resetStorage } from './helpers/fixtures.ts';
 
 const realFetch = globalThis.fetch;
@@ -87,13 +87,13 @@ function mockIndexer(pages: Record<string, Page[]>, calls: string[]): void {
 const view = (items: readonly { txid: unknown; source: string; confirmed: unknown }[]) => items.map((e) => `${String(e.txid)}:${e.source}:${String(e.confirmed)}`);
 const changes = (h: HistoryService) => {
   const seen: string[] = [];
-  h.addEventListener('change', (e) => { if (e instanceof CustomEvent) seen.push(String(e.detail.status)); });
+  h.addEventListener('change', (e) => { if (e instanceof HistoryEvent) seen.push(String(e.detail.status)); });
   return seen;
 };
 
 test('service : sans wallet, historique local seul, puis indexeur avec pagination et frontière', async () => {
   const h = new HistoryService();
-  assert.deepEqual(h.state, { status: 'none', items: [], hasMore: false, error: null });
+  assert.deepEqual({ ...h.state }, { status: 'none', items: [], hasMore: false, error: null });
   assert.equal(h.networkId, null);
   const seen = changes(h);
   h.configure({ networkId: 'testnet-10', walletKey: null, addresses: ['a'], useIndexer: true });
