@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BalanceTracker, BalanceStatus, formatKas, unitFor, SOMPI_PER_KAS } from '../src/wallet/balance.js';
-import { Status } from '../src/node/connection.js';
+import { Status } from '../src/node/connection.ts';
 
 test('formatage des montants', () => {
   assert.equal(SOMPI_PER_KAS, 100_000_000n);

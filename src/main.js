@@ -1,5 +1,5 @@
 import './styles.css';
-import { NodeConnection, NETWORKS, Status } from './node/connection.js';
+import { NodeConnection, NETWORKS, Status } from './node/connection.ts';
 import { renderShell } from './ui/shell.js';
 import { createNodeScreen } from './ui/node-screen.js';
 import { createWalletFlow } from './ui/create-wallet.js';

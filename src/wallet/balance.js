@@ -5,7 +5,7 @@
 //   (on ne recalcule pas à partir des deltas, la source de vérité reste le nœud).
 // - Les abonnements sont refaits à chaque connexion vérifiée (événement `ready`).
 
-import { Status } from '../node/connection.js';
+import { Status } from '../node/connection.ts';
 
 export const BalanceStatus = Object.freeze({
   NONE: 'none',         // pas d'adresse (pas de wallet)

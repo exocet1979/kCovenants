@@ -7,6 +7,9 @@
 // Le nœud doit aussi être synchronisé pour être utilisable ; sinon l'état est « connecté, non synchronisé ».
 
 import { loadKaspa } from './kaspa.ts';
+import type { IRpcConfig, RpcClient } from '../../vendor/kaspa/kaspa.js';
+import type { NodeMode } from '../settings.ts';
+import { prop, toBigInt, errorMessage } from '../util/json.ts';
 
 export const NETWORKS = [
   { id: 'testnet-10', label: 'Testnet 10', defaultPort: 17210 },
@@ -21,6 +24,40 @@ export const Status = Object.freeze({
   UNSYNCED: 'unsynced',     // vérifié mais nœud non synchronisé
   ERROR: 'error',
 });
+export type ConnectionStatus = (typeof Status)[keyof typeof Status];
+
+/** Informations vérifiées du nœud connecté. */
+export interface NodeInfo {
+  serverVersion: string;
+  networkId: string;
+  isSynced: boolean;
+  hasUtxoIndex: boolean;
+  rpcApiVersion: string;
+  blockCount: bigint;
+  difficulty: number;
+}
+
+/** État publié par la connexion (événements `change` et `ready`). */
+export interface ConnectionState {
+  status: ConnectionStatus;
+  error?: string | null;
+  info?: NodeInfo | null;
+  url?: string | null;
+  networkId?: string;
+  mode?: NodeMode;
+  latencyMs?: number | null;
+  daaScore?: bigint | null;
+  verifiedAt?: Date;
+}
+
+export interface ConnectConfig {
+  networkId: string;
+  mode: NodeMode;
+  url?: string;
+}
+
+/** Événement `change` / `ready` : un CustomEvent dont le détail est l'état de la connexion. */
+export class ConnectionEvent extends CustomEvent<ConnectionState> {}
 
 const CONNECT_TIMEOUT_MS = 8_000;
 const RECONNECT_GRACE_MS = 20_000;
@@ -42,20 +79,21 @@ const RESOLVE_SETTLE_MS = 1_200; // après la première réponse, on attend un p
  * Interroge tous les resolvers en parallèle et renvoie les URL wRPC (wss://) proposées, sans doublon,
  * dans l'ordre d'arrivée des réponses.
  */
-export async function resolveNodes(networkId) {
-  const urls = [];
+export async function resolveNodes(networkId: string): Promise<string[]> {
+  const urls: string[] = [];
   const ctrl = new AbortController();
-  let settle;
-  const done = new Promise((resolve) => {
+  const done = new Promise<void>((resolve) => {
     const hard = setTimeout(resolve, RESOLVE_TIMEOUT_MS);
-    settle = () => { if (!settle.armed) { settle.armed = true; setTimeout(() => { clearTimeout(hard); resolve(); }, RESOLVE_SETTLE_MS); } };
+    let armed = false;
+    const settle = (): void => { if (!armed) { armed = true; setTimeout(() => { clearTimeout(hard); resolve(); }, RESOLVE_SETTLE_MS); } };
     const queries = RESOLVER_GROUPS.flatMap((g) => g.nodes.map(async (n) => {
       try {
         const res = await fetch(`https://${n}.${g.template}/v2/kaspa/${networkId}/tls/wrpc/borsh`, {
           signal: ctrl.signal, credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store',
         });
         if (!res.ok) return;
-        const { url } = await res.json();
+        const body: unknown = await res.json();
+        const url = prop(body, 'url');
         if (typeof url === 'string' && /^wss:\/\/[a-z0-9.-]+(:\d+)?\/[\w./-]*$/i.test(url) && !urls.includes(url)) {
           urls.push(url);
           settle();
@@ -69,11 +107,17 @@ export async function resolveNodes(networkId) {
   return urls;
 }
 
-function hostOf(url) {
+function hostOf(url: string): string {
   try { return new URL(url).host; } catch { return url; }
 }
 
 export class NodeConnection extends EventTarget {
+  rpc: RpcClient | null;
+  state: ConnectionState;
+  _attempt: number;
+  _config?: ConnectConfig;
+  _watchdog?: ReturnType<typeof setTimeout>;
+
   constructor() {
     super();
     this.rpc = null;
@@ -81,18 +125,15 @@ export class NodeConnection extends EventTarget {
     this._attempt = 0;
   }
 
-  _set(patch) {
+  _set(patch: Partial<ConnectionState>): void {
     this.state = { ...this.state, ...patch };
-    this.dispatchEvent(new CustomEvent('change', { detail: this.state }));
+    this.dispatchEvent(new ConnectionEvent('change', { detail: this.state }));
   }
 
-  /**
-   * @param {{ networkId: string, mode: 'resolver' | 'url', url?: string }} config
-   */
-  async connect(config) {
+  async connect(config: ConnectConfig): Promise<void> {
     await this.disconnect();
     const attempt = ++this._attempt;
-    const stale = () => attempt !== this._attempt;
+    const stale = (): boolean => attempt !== this._attempt;
     this._config = config;
 
     this._set({
@@ -104,7 +145,7 @@ export class NodeConnection extends EventTarget {
       await loadKaspa();
       if (stale()) return;
 
-      let candidates;
+      let candidates: (string | null)[];
       if (config.mode === 'resolver') {
         this._set({ status: Status.CONNECTING, error: null });
         candidates = await resolveNodes(config.networkId);
@@ -120,7 +161,7 @@ export class NodeConnection extends EventTarget {
       }
 
       // Essaie chaque nœud proposé jusqu'à en trouver un qui se connecte ET passe la vérification.
-      const failures = [];
+      const failures: string[] = [];
       for (const url of candidates) {
         try {
           await this._tryNode(url, config, attempt);
@@ -142,10 +183,10 @@ export class NodeConnection extends EventTarget {
   }
 
   /** Connexion + vérification d'un nœud (url = null : Resolver du SDK). Lève une erreur en cas d'échec. */
-  async _tryNode(url, config, attempt) {
-    const stale = () => attempt !== this._attempt;
+  async _tryNode(url: string | null, config: ConnectConfig, attempt: number): Promise<void> {
+    const stale = (): boolean => attempt !== this._attempt;
     const { RpcClient, Resolver, Encoding, ConnectStrategy } = await loadKaspa();
-    const rpcConfig = { networkId: config.networkId, encoding: Encoding.Borsh };
+    const rpcConfig: IRpcConfig = { networkId: config.networkId, encoding: Encoding.Borsh };
     if (url) rpcConfig.url = url;
     else rpcConfig.resolver = new Resolver();
 
@@ -172,14 +213,15 @@ export class NodeConnection extends EventTarget {
         }, RECONNECT_GRACE_MS);
       }
     });
-    rpc.addEventListener('virtual-daa-score-changed', (event) => {
+    // Le SDK transmet { event, data } (ses déclarations annoncent seulement `data`, sans le typer) : lu comme unknown.
+    rpc.addEventListener('virtual-daa-score-changed', (event: unknown) => {
       if (stale()) return;
-      const score = event?.data?.virtualDaaScore;
-      if (score !== undefined) this._set({ daaScore: BigInt(score) });
+      const score = prop(prop(event, 'data'), 'virtualDaaScore');
+      if (score !== undefined) this._set({ daaScore: toBigInt(score) });
     });
-    rpc.addEventListener('utxos-changed', (event) => {
+    rpc.addEventListener('utxos-changed', (event: unknown) => {
       if (stale()) return;
-      this.dispatchEvent(new CustomEvent('utxos-changed', { detail: event?.data }));
+      this.dispatchEvent(new CustomEvent('utxos-changed', { detail: prop(event, 'data') }));
     });
 
     this._set({ status: Status.CONNECTING, url: url ?? null });
@@ -193,8 +235,8 @@ export class NodeConnection extends EventTarget {
     verified = true;
   }
 
-  async _verify(rpc, expectedNetwork, attempt, { quiet = false } = {}) {
-    const stale = () => attempt !== this._attempt;
+  async _verify(rpc: RpcClient, expectedNetwork: string, attempt: number, { quiet = false }: { quiet?: boolean } = {}): Promise<void> {
+    const stale = (): boolean => attempt !== this._attempt;
     if (this.state.status === Status.VERIFYING) return;
     this._set({ status: Status.VERIFYING, url: rpc.url ?? null, error: null });
     try {
@@ -232,7 +274,7 @@ export class NodeConnection extends EventTarget {
         },
       });
       // Connexion vérifiée (aussi après chaque reconnexion) : les modules peuvent (re)faire leurs abonnements.
-      this.dispatchEvent(new CustomEvent('ready', { detail: this.state }));
+      this.dispatchEvent(new ConnectionEvent('ready', { detail: this.state }));
     } catch (err) {
       if (stale()) return;
       if (!quiet) {
@@ -244,7 +286,7 @@ export class NodeConnection extends EventTarget {
   }
 
   /** Mesure la latence aller-retour avec un ping RPC. */
-  async ping() {
+  async ping(): Promise<number | null> {
     if (!this.rpc?.isConnected) return null;
     const t0 = performance.now();
     await this.rpc.ping();
@@ -254,11 +296,11 @@ export class NodeConnection extends EventTarget {
   }
 
   /** Connexion vérifiée et utilisable pour des requêtes. */
-  get isReady() {
+  get isReady(): boolean {
     return !!this.rpc?.isConnected && (this.state.status === Status.CONNECTED || this.state.status === Status.UNSYNCED);
   }
 
-  async _teardown() {
+  async _teardown(): Promise<void> {
     const rpc = this.rpc;
     this.rpc = null;
     if (!rpc) return;
@@ -266,7 +308,7 @@ export class NodeConnection extends EventTarget {
     try { await rpc.disconnect(); } catch { /* ignore */ }
   }
 
-  async disconnect() {
+  async disconnect(): Promise<void> {
     this._attempt++;
     clearTimeout(this._watchdog);
     await this._teardown();
@@ -276,8 +318,8 @@ export class NodeConnection extends EventTarget {
   }
 }
 
-function describeError(err) {
+function describeError(err: unknown): string {
   if (!err) return 'Erreur inconnue';
   if (typeof err === 'string') return err;
-  return err.message || String(err);
+  return errorMessage(err);
 }

@@ -1,5 +1,5 @@
 // Écran « Nœud » (panneau plein écran, comme les sous-pages de réglages de Kaspium).
-import { Status } from '../node/connection.js';
+import { Status } from '../node/connection.ts';
 import { STATUS_META, formatInt, escapeHtml } from './status.js';
 
 export function createNodeScreen(root, { settings, networks, onConnect, onDisconnect, onPing }) {

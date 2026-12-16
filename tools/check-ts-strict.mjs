@@ -4,7 +4,8 @@
 //   - aucune assertion non nulle (`x!`) ;
 //   - aucune directive `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck` ;
 //   - aucune expression de type `any` implicite (JSON.parse, API non typée, module JS non migré…) sauf si elle
-//     est immédiatement reçue par une cible de type `unknown` (ex. `const v: unknown = JSON.parse(s)`).
+//     est immédiatement reçue par une cible de type `unknown` (ex. `const v: unknown = JSON.parse(s)`), ou si c'est
+//     un appel dont le résultat est ignoré (`f();`).
 //
 //   node tools/check-ts-strict.mjs [tsconfig…]      (par défaut : tsconfig.json et tests/tsconfig.json)
 // Sortie non nulle s'il y a au moins une violation.
@@ -57,7 +58,9 @@ for (const configPath of configs) {
         const t = checker.getTypeAtLocation(isDecl ? node.name : node);
         if (isAny(t)) {
           const ctx = ts.isExpression(node) ? checker.getContextualType(node) : undefined;
-          if (!isUnknown(ctx)) report(node, 'expression de type `any`');
+          // Résultat ignoré (instruction `f();` ou `void f()`) : aucune valeur `any` n'entre dans le code.
+          const discarded = ts.isCallExpression(node) && (ts.isExpressionStatement(node.parent) || ts.isVoidExpression(node.parent));
+          if (!isUnknown(ctx) && !discarded) report(node, 'expression de type `any`');
         }
       }
       ts.forEachChild(node, visit);

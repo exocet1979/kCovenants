@@ -1,4 +1,4 @@
-import { Status } from '../node/connection.js';
+import { Status } from '../node/connection.ts';
 
 export const STATUS_META = {
   [Status.IDLE]:       { label: 'Hors ligne',          tone: 'off' },

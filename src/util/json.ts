@@ -23,3 +23,19 @@ export function arrayOf(v: unknown, what: string): readonly unknown[] {
 
 /** `Object.entries(v)` pour une valeur non typée (aucune entrée si ce n'est pas un objet). */
 export const entriesOf = (v: unknown): [string, unknown][] => (isRecord(v) ? Object.entries(v) : []);
+
+/**
+ * `BigInt(v)` pour une valeur non typée (réponse de nœud) : identique pour les primitives ; un objet passe par sa
+ * représentation textuelle ; null, undefined et symbol lèvent une TypeError, comme BigInt.
+ */
+export function toBigInt(v: unknown): bigint {
+  if (typeof v === 'bigint' || typeof v === 'number' || typeof v === 'string' || typeof v === 'boolean') return BigInt(v);
+  if (typeof v === 'object' && v !== null) return BigInt(String(v));
+  throw new TypeError(`Cannot convert ${String(v)} to a BigInt`);
+}
+
+/** Message d'une erreur quelconque (Error, chaîne, objet `{ message }`). */
+export function errorMessage(err: unknown): string {
+  const m = prop(err, 'message');
+  return m ? String(m) : String(err);
+}
