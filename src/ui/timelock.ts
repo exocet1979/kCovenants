@@ -16,6 +16,7 @@ import type { PreparedSend, SendConnection, SendResult } from '../wallet/send.ts
 import type { BuiltTimeLock, TimeLockRef, UnlockPlan } from '../covenants/timelock.ts';
 import type { UtxoEntry } from '../covenants/kip20.ts';
 import { errorMessage, hasFields, prop } from '../util/json.ts';
+import { bindAddressScans, scanButtonHtml } from './qr-scanner.ts';
 
 /** Fiche d'un time-lock dans le registre local (données publiques uniquement). */
 export interface StoredLock extends TimeLockRef {
@@ -109,6 +110,7 @@ export function createTimeLockUI(root: HTMLElement, { connection, getContext, on
 
   // --- Création : paramètres --------------------------------------------------
   let draft: TimeLockDraft | null = null; // { amount, unlockAt, preset }
+  let unlockTo: string | null = null; // destinataire saisi pour le déblocage (gardé au retour du récapitulatif)
 
   async function renderCreate(): Promise<void> {
     const now = await safeNetworkTime();
@@ -337,19 +339,30 @@ export function createTimeLockUI(root: HTMLElement, { connection, getContext, on
           <button class="btn btn-ghost btn-sm" data-copy>Copier l’adresse</button>
         </div>
       </section>
-      ${!empty && funds != null ? `<section class="card form">
-        ${open
-          ? `<p class="muted small">L’échéance est passée : vous pouvez récupérer les fonds sur votre adresse de réception actuelle.</p>
-             <button class="btn btn-primary btn-block" data-unlock>Débloquer vers mon wallet</button>`
-          : `<button class="btn btn-primary btn-block" disabled>Débloquer (disponible après l’échéance)</button>`}
-      </section>` : ''}`, close);
+      ${!empty && funds != null ? (open
+        ? `<form class="card form" data-uform autocomplete="off" novalidate>
+            <strong>Débloquer les fonds</strong>
+            <p class="muted small">L’échéance est passée : tous les fonds du contrat peuvent partir vers l’adresse de votre choix.</p>
+            <label class="field"><span>Destinataire</span>
+              <textarea name="to" rows="3" spellcheck="false" required>${escapeHtml(unlockTo ?? bookOf(c).currentReceive.address)}</textarea>
+              <small class="muted">Par défaut, votre propre adresse de réception.</small>
+              <small class="field-error" data-err-to hidden></small></label>
+            ${scanButtonHtml('to', 'to')}
+            <div class="inline-error" data-err hidden></div>
+            <button class="btn btn-primary btn-block" type="submit" data-unlock>Vérifier le déblocage</button>
+          </form>`
+        : `<section class="card form"><button class="btn btn-primary btn-block" disabled>Débloquer (disponible après l’échéance)</button></section>`) : ''}`, close);
     prepareBackup(lock, c.networkId);
     find(body, '[data-dl]', HTMLElement).addEventListener('click', () => download(lock, c.networkId));
     const copy = find(body, '[data-copy]', HTMLElement);
     copy.addEventListener('click', async () => {
       try { await navigator.clipboard.writeText(lock.address); copy.textContent = 'Copiée ✓'; } catch { copy.textContent = 'Échec'; }
     });
-    body.querySelector('[data-unlock]')?.addEventListener('click', () => startUnlock(lock));
+    const uf = body.querySelector('[data-uform]');
+    if (uf instanceof HTMLFormElement) {
+      bindAddressScans(uf, () => c.networkId); // destinataire par QR code
+      uf.addEventListener('submit', (e) => { e.preventDefault(); startUnlock(lock, uf); });
+    }
     if (!open && now != null) {
       const startedAt = Date.now();
       const networkNow = now;
@@ -362,37 +375,44 @@ export function createTimeLockUI(root: HTMLElement, { connection, getContext, on
     }
   }
 
-  async function startUnlock(lock: StoredLock, message?: string): Promise<void> {
+  async function startUnlock(lock: StoredLock, uf: HTMLFormElement): Promise<void> {
+    if (busy) return;
+    all(uf, '.field-error, [data-err]', HTMLElement).forEach((x) => { x.hidden = true; });
     const c = ctx();
-    const found = body.querySelector('[data-unlock]');
-    const btn = found instanceof HTMLButtonElement ? found : null;
-    if (btn) { btn.disabled = true; btn.textContent = 'Préparation…'; }
+    const btn = find(uf, 'button[type="submit"]', HTMLButtonElement);
+    const to = control(uf, 'to', HTMLTextAreaElement).value.trim();
+    unlockTo = to;
+    busy = true; btn.disabled = true; btn.textContent = 'Préparation…';
     let plan: UnlockPlan<StoredLock>;
     try {
       const tiers = await getFeeTiers(rpcFor(connection, 'getFeeEstimate'));
       const tier = tiers.find((t) => t.id === 'normal') ?? tiers[0];
-      plan = await prepareUnlock({ connection, wallet: walletOf(c), lock, destination: bookOf(c).currentReceive.address, feeRate: tier.feeRate, networkId: c.networkId });
+      plan = await prepareUnlock({ connection, wallet: walletOf(c), lock, destination: to, feeRate: tier.feeRate, networkId: c.networkId });
     } catch (ex) {
-      if (btn) { btn.disabled = false; btn.textContent = 'Débloquer vers mon wallet'; }
-      const box = document.createElement('div');
-      box.className = 'inline-error';
-      box.textContent = errorMessage(ex);
-      btn?.after(box);
+      busy = false; btn.disabled = false; btn.textContent = 'Vérifier le déblocage';
+      const target = ex instanceof SendError && ex.code === 'to' ? find(uf, '[data-err-to]', HTMLElement) : find(uf, '[data-err]', HTMLElement);
+      target.textContent = errorMessage(ex);
+      target.hidden = false;
       return;
     }
-    renderUnlockReview(plan, message);
+    busy = false;
+    renderUnlockReview(plan);
   }
 
   function renderUnlockReview(plan: UnlockPlan<StoredLock>, message?: string): void {
     const u = unit();
+    const book = bookOf(ctx());
+    const own = book.lookup(plan.destination);
+    const destLabel = own ? `Vers votre adresse ${own.branch === 'change' ? 'de rendu' : 'de réception'} n° ${own.index}` : 'Vers une adresse extérieure à ce wallet';
     show('Débloquer', `
       <section class="card review">
         <div class="review-amount">
           <span class="muted">Vous recevez</span>
           <strong>${formatKas(plan.received)} <em>${u}</em></strong>
         </div>
-        <div class="field"><span class="muted">Vers (votre adresse de réception n° ${bookOf(ctx()).currentReceive.index})</span>
+        <div class="field"><span class="muted">${escapeHtml(destLabel)}</span>
           <div class="address mono small">${escapeHtml(plan.destination)}</div></div>
+        ${own ? '' : '<p class="inline-error">Cette adresse n’appartient pas à ce wallet : vérifiez-la caractère par caractère. Un envoi ne peut pas être annulé.</p>'}
         <dl class="summary">
           <dt>Montant verrouillé</dt><dd>${formatKas(plan.total)} ${u}</dd>
           <dt>Frais réseau</dt><dd>${formatKas(plan.fee)} ${u}</dd>
@@ -423,6 +443,7 @@ export function createTimeLockUI(root: HTMLElement, { connection, getContext, on
         busy = false;
         const lock: StoredLock = { ...plan.lock, status: 'unlocked', unlockTxId: res.txid };
         saveLock(String(c.address), c.networkId, lock);
+        unlockTo = null;
         onChanged?.({ unlocked: res });
         show('Fonds débloqués', `
           <section class="card prose done">
@@ -451,6 +472,7 @@ export function createTimeLockUI(root: HTMLElement, { connection, getContext, on
     openDetail(lock: StoredLock) {
       if (!el.hidden) return;
       el.hidden = false;
+      unlockTo = null;
       renderDetail(lock);
     },
   };

@@ -22,7 +22,7 @@ import { compileProgram, entrySigScript, placeholderSigScript as placeholderFor,
 import type { CompiledProgram, CtorArg } from './program.ts';
 import { CONTRACT_SPECS } from './specs.ts';
 import { withKeys } from '../wallet/wallet.ts';
-import { SendError, rpcOf } from '../wallet/send.ts';
+import { SendError, rpcOf, validateRecipient } from '../wallet/send.ts';
 import type { SendConnection } from '../wallet/send.ts';
 import type { AddressBook } from '../wallet/addresses.ts';
 import type { PublicKey, RpcClient, Transaction, XOnlyPublicKey } from '../../vendor/kaspa/kaspa.js';
@@ -176,6 +176,8 @@ export async function prepareUnlock<L extends TimeLockRef>({ connection, wallet,
   ignoreTime?: boolean;
 }): Promise<UnlockPlan<L>> {
   if (!connection.isReady) throw new SendError('Aucun nœud connecté.');
+  // Destination libre (le contrat ne contraint pas les sorties) : adresse valide du bon réseau, sinon refus (code 'to').
+  const to = await validateRecipient(destination, networkId);
   const rpc = rpcOf(connection);
   const built = await buildTimeLock(wallet, networkId, lock.unlockAt, versionOf(lock));
   if (built.address !== lock.address) throw new SendError('Le contrat recompilé ne correspond pas à l’adresse enregistrée. Opération bloquée.');
@@ -185,9 +187,9 @@ export async function prepareUnlock<L extends TimeLockRef>({ connection, wallet,
   }
   const { entries, total } = await lockFunds(rpc, lock.address);
   if (!entries.length) throw new SendError('Aucun fonds sur ce time-lock.', 'empty');
-  const fee = await estimateFee({ networkId, entries, total, unlockAt: lock.unlockAt, destination, artifact: built.artifact, feeRate, v2: versionOf(lock) === CID_VERSION });
+  const fee = await estimateFee({ networkId, entries, total, unlockAt: lock.unlockAt, destination: to, artifact: built.artifact, feeRate, v2: versionOf(lock) === CID_VERSION });
   if (fee >= total) throw new SendError('Montant verrouillé insuffisant pour couvrir les frais.');
-  return { lock, destination, total, fee, received: total - fee, utxoCount: entries.length, networkTime: now, networkId, ignoreTime };
+  return { lock, destination: to, total, fee, received: total - fee, utxoCount: entries.length, networkTime: now, networkId, ignoreTime };
 }
 
 /** Signe (clé de l'adresse de réception n° 0) et diffuse le déblocage confirmé. */

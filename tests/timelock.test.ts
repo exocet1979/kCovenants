@@ -120,6 +120,15 @@ test('déblocage : transitions interdites', async () => {
   await assert.rejects(T.prepareUnlock({ ...e, lock: { ...e.lock, address: ADDRESS[1] }, destination: FOREIGN, feeRate: 1, networkId: NETWORK }), /ne correspond pas à l’adresse enregistrée/);
   await assert.rejects(T.prepareUnlock({ ...e, lock: { ...e.lock, unlockAt: UNLOCK_AT + 1 }, destination: FOREIGN, feeRate: 1, networkId: NETWORK }), /ne correspond pas/);
 
+  // Destination saisie ou scannée : adresse valide du réseau, sinon refus sur le champ 'to'.
+  for (const destination of ['', 'kaspatest:qqq', FOREIGN.replace('kaspatest:', 'kaspa:')]) {
+    await assert.rejects(T.prepareUnlock({ ...e, destination, feeRate: 1, networkId: NETWORK }), isSendError('to'));
+  }
+  const padded = await T.prepareUnlock({ ...e, destination: `  ${FOREIGN}\n`, feeRate: 1, networkId: NETWORK });
+  assert.equal(padded.destination, FOREIGN);
+  const own = await T.prepareUnlock({ ...e, destination: GOLDEN.receive[1], feeRate: 1, networkId: NETWORK });
+  assert.equal(own.destination, GOLDEN.receive[1]);
+
   const empty = await env(2, { amounts: [] });
   await assert.rejects(T.prepareUnlock({ ...empty, destination: FOREIGN, feeRate: 1, networkId: NETWORK }), isSendError('empty'));
   const dust = await env(2, { amounts: [1000n] });
