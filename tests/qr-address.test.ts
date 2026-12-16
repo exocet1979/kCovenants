@@ -35,10 +35,11 @@ test('refusée : autre réseau, texte quelconque, adresse altérée', async () =
   await assert.rejects(recipientFromQr(altered, NETWORK), /Adresse invalide/);
 });
 
-test('encodeur de test : bits de format et taille conformes à la norme', () => {
+test('encodeur : bits de format et taille conformes à la norme', () => {
   assert.equal(formatBits().toString(2), '111011111000100'); // niveau L, masque 0
-  assert.equal(encodeQr('hello').length, 21);  // version 1
-  assert.equal(encodeQr(addr).length, 33);     // 77 octets → version 4
+  assert.equal(encodeQr('hello').length, 21);                // version 1
+  assert.equal(encodeQr(addr, { level: 'L' }).length, 33);   // 77 octets en L → version 4
+  assert.equal(encodeQr(addr).length, 37);                   // 77 octets en M → version 5
 });
 
 test('QR code d’adresse : décodé par jsQR (le décodeur du lecteur) puis validé', async () => {

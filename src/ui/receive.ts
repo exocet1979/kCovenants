@@ -1,11 +1,40 @@
-// Écran « Recevoir » : affiche l'adresse de réception (publique) courante et permet d'en générer une nouvelle.
+// Écran « Recevoir » : affiche l'adresse de réception (publique) courante, son QR code, et permet d'en générer une nouvelle.
 import { escapeHtml } from './status.ts';
 import { el as find } from './dom.ts';
 import { errorMessage } from '../util/json.ts';
+import { encodeQr, qrImageData, qrSvgPath } from '../wallet/qr-encode.ts';
+import type jsQR from 'jsqr';
 import type { AddressEntry } from '../wallet/addresses.ts';
 
 /** Adresse affichée : son numéro et sa forme texte. */
 type ShownEntry = Pick<AddressEntry, 'index' | 'address'>;
+type Decoder = typeof jsQR;
+
+let decoder: Promise<Decoder | undefined> | null = null;
+/** Décodeur jsQR (le même que le lecteur de QR code), chargé à la demande. */
+function loadDecoder(): Promise<Decoder | undefined> {
+  decoder ??= import('jsqr').then((mod) => mod.default).catch(() => undefined);
+  return decoder;
+}
+
+/**
+ * QR code de l'adresse, en SVG, seulement s'il se relit à l'identique : l'image est décodée par jsQR
+ * avant affichage. Renvoie null si l'encodage ou la relecture échoue (l'adresse texte reste affichée).
+ */
+export async function verifiedQrSvg(address: string): Promise<string | null> {
+  try {
+    const m = encodeQr(address);
+    const decode = await loadDecoder();
+    if (!decode) return null;
+    const img = qrImageData(m, 4);
+    if (decode(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' })?.data !== address) return null;
+    const { path, side } = qrSvgPath(m);
+    return `<svg viewBox="0 0 ${side} ${side}" shape-rendering="crispEdges" xmlns="http://www.w3.org/2000/svg">`
+      + `<rect width="${side}" height="${side}" fill="#fff"/><path d="${path}" fill="#000" stroke="none"/></svg>`;
+  } catch {
+    return null;
+  }
+}
 
 export interface ReceiveScreen {
   open(args: { entry: ShownEntry; networkId: string }): void;
@@ -29,6 +58,8 @@ export function createReceiveScreen(root: HTMLElement, { onNewAddress }: { onNew
       </header>
       <section class="card prose receive">
         <p class="muted" data-net></p>
+        <div class="qr-code" data-qr role="img" aria-busy="true"></div>
+        <small class="muted qr-note" data-qr-note hidden></small>
         <div class="address mono" data-address></div>
         <button class="btn btn-primary btn-block" data-copy>Copier l’adresse</button>
         <button class="btn btn-ghost btn-block" data-new>Nouvelle adresse</button>
@@ -76,6 +107,29 @@ export function createReceiveScreen(root: HTMLElement, { onNewAddress }: { onNew
     address = entry.address;
     $('[data-net]').textContent = `Adresse de réception n° ${entry.index} · ${networkId}`;
     $('[data-address]').innerHTML = escapeHtml(address);
+    renderQr(entry);
+  }
+
+  let qrToken = 0;
+  async function renderQr(entry: ShownEntry): Promise<void> {
+    const token = ++qrToken;
+    const box = $('[data-qr]');
+    const note = $('[data-qr-note]');
+    box.hidden = false;
+    box.innerHTML = '';
+    box.setAttribute('aria-busy', 'true');
+    box.setAttribute('aria-label', `QR code de l’adresse de réception n° ${entry.index}`);
+    note.hidden = true;
+    const svg = await verifiedQrSvg(entry.address);
+    if (token !== qrToken) return; // une autre adresse est affichée entre-temps
+    box.removeAttribute('aria-busy');
+    if (svg) {
+      box.innerHTML = svg;
+    } else {
+      box.hidden = true;
+      note.textContent = 'QR code indisponible : copiez l’adresse ci-dessous.';
+      note.hidden = false;
+    }
   }
 
   return {
