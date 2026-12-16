@@ -1,6 +1,6 @@
 import './styles.css';
 import { NodeConnection, NETWORKS, Status } from './node/connection.ts';
-import { renderShell } from './ui/shell.js';
+import { renderShell } from './ui/shell.ts';
 import { createNodeScreen } from './ui/node-screen.ts';
 import { createWalletFlow } from './ui/create-wallet.ts';
 import { createImportFlow } from './ui/import-wallet.ts';

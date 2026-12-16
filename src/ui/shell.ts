@@ -5,6 +5,57 @@ import { STATUS_META, formatInt, escapeHtml } from './status.ts';
 import { BalanceStatus, formatKas, unitFor } from '../wallet/balance.ts';
 import { formatUsd, formatUnitPrice, sompiToUsd } from '../wallet/price.ts';
 import kaspaMarkUrl from '../assets/kaspa-mark.svg?url';
+import type { ConnectionState } from '../node/connection.ts';
+import type { BalanceState } from '../wallet/balance.ts';
+import type { PriceState } from '../wallet/price.ts';
+import type { WalletView } from '../wallet/wallet.ts';
+import { el as find, all, closest, text } from './dom.ts';
+import type { ElementClass } from './dom.ts';
+
+/** Ligne d'un covenant à état : vault, limite, liste blanche, dead man switch. */
+interface StateRow<K extends 'vault' | 'limit' | 'whitelist' | 'deadman'> {
+  readonly kind: K;
+  readonly address: string;
+  /** Montant sous covenant (sompi), null si inconnu. */
+  readonly amount: bigint | null;
+  /** Exclu du total (fonds d'un autre wallet : rôle récupération ou bénéficiaire). */
+  readonly noTotal?: boolean;
+  readonly alert?: boolean;
+  readonly role?: string | null;
+  readonly stateText?: string | null;
+}
+
+/** Ligne de la liste « Mes covenants » : un covenant à état (kind) ou un time-lock (sans kind). */
+export type CovenantRow =
+  | StateRow<'vault'> | StateRow<'limit'> | StateRow<'whitelist'> | StateRow<'deadman'>
+  | {
+    readonly kind?: undefined;
+    readonly address: string;
+    readonly amount: bigint | null;
+    readonly noTotal?: boolean;
+    /** Date de déblocage (ms). */
+    readonly unlockAt: number;
+    readonly open: boolean;
+    readonly status?: unknown;
+  };
+
+/** Adresse de réception affichée dans la barre supérieure. */
+type ReceiveRef = { readonly address: string; readonly index: number };
+
+/** Ouverture d'une fiche : adresse lue sur la ligne cliquée (attribut data-lock). */
+type OpenRow = (address: string | undefined) => void;
+
+export interface Shell {
+  settingsHost: HTMLElement;
+  showView(id: string | undefined): void;
+  setPrice(p: PriceState | null | undefined): void;
+  setBalance(b: BalanceState, networkId: string): void;
+  setWallet(wallet: WalletView | null, receive: ReceiveRef | null): void;
+  setLocks(rows: readonly CovenantRow[], fmt: { unit: string; now: number; format: (v: bigint) => string; when: (ms: number) => string }): void;
+  setReceive(receive: ReceiveRef | null | undefined): void;
+  setAddressSummary(text: string): void;
+  update(state: ConnectionState): void;
+}
 
 const ICONS = {
   send: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg>',
@@ -33,7 +84,27 @@ const VIEWS = [
   { id: 'settings', label: 'Réglages', icon: ICONS.settings },
 ];
 
-export function renderShell(root, { onOpenNode, onConnect, onCreateWallet, onImportWallet, onReceive, onSend, onRefreshBalance, onOpenAddresses, onNewTimeLock, onOpenLock, onNewVault, onOpenVault, onNewLimit, onOpenLimit, onNewWhitelist, onOpenWhitelist, onNewDeadman, onOpenDeadman, onOpenWallets }) {
+export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreateWallet, onImportWallet, onReceive, onSend, onRefreshBalance, onOpenAddresses, onNewTimeLock, onOpenLock, onNewVault, onOpenVault, onNewLimit, onOpenLimit, onNewWhitelist, onOpenWhitelist, onNewDeadman, onOpenDeadman, onOpenWallets }: {
+  onOpenNode: () => void;
+  onConnect: () => void;
+  onCreateWallet: () => void;
+  onImportWallet: () => void;
+  onReceive: () => void;
+  onSend: () => void;
+  onRefreshBalance: () => void;
+  onOpenAddresses?: () => void;
+  onNewTimeLock?: () => void;
+  onOpenLock?: OpenRow;
+  onNewVault?: () => void;
+  onOpenVault?: OpenRow;
+  onNewLimit?: () => void;
+  onOpenLimit?: OpenRow;
+  onNewWhitelist?: () => void;
+  onOpenWhitelist?: OpenRow;
+  onNewDeadman?: () => void;
+  onOpenDeadman?: OpenRow;
+  onOpenWallets?: () => void;
+}): Shell {
   root.innerHTML = `
     <div class="device">
       <header class="topbar">
@@ -175,25 +246,28 @@ export function renderShell(root, { onOpenNode, onConnect, onCreateWallet, onImp
     </div>
   `;
 
-  const $ = (sel) => root.querySelector(sel);
+  function $(sel: string): HTMLElement;
+  function $<T extends Element>(sel: string, type: ElementClass<T>): T;
+  function $(sel: string, type: ElementClass<Element> = HTMLElement): Element { return find(root, sel, type); }
+  const button = (sel: string): HTMLButtonElement => $(sel, HTMLButtonElement);
 
   // Navigation entre les vues : fondu + léger glissement, défilement remis en haut.
   let current = 'home';
-  function showView(id) {
+  function showView(id: string | undefined): void {
     if (!VIEWS.some((v) => v.id === id)) return;
-    root.querySelectorAll('[data-view]').forEach((v) => { v.dataset.active = String(v.dataset.view === id); });
-    root.querySelectorAll('[data-nav]').forEach((b) => {
+    all(root, '[data-view]', HTMLElement).forEach((v) => { v.dataset.active = String(v.dataset.view === id); });
+    all(root, '[data-nav]', HTMLElement).forEach((b) => {
       if (b.dataset.nav === id) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     });
     if (id !== current) window.scrollTo({ top: 0, behavior: 'instant' in window ? 'instant' : 'auto' });
-    current = id;
+    current = String(id); // id est l'une des vues (vérifié ci-dessus)
   }
-  root.querySelector('.bottom-nav').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-nav]');
+  $('.bottom-nav').addEventListener('click', (e) => {
+    const b = closest(e.target, '[data-nav]');
     if (b) showView(b.dataset.nav);
   });
   root.addEventListener('click', (e) => {
-    const g = e.target.closest('[data-goto]');
+    const g = closest(e.target, '[data-goto]');
     if (g) showView(g.dataset.goto);
   });
 
@@ -208,7 +282,7 @@ export function renderShell(root, { onOpenNode, onConnect, onCreateWallet, onImp
   $('#new-whitelist').addEventListener('click', () => onNewWhitelist?.());
   $('#new-deadman').addEventListener('click', () => onNewDeadman?.());
   $('#cov-list').addEventListener('click', (e) => {
-    const row = e.target.closest('[data-lock]');
+    const row = closest(e.target, '[data-lock]');
     if (!row) return;
     if (row.dataset.kind === 'vault') onOpenVault?.(row.dataset.lock);
     else if (row.dataset.kind === 'limit') onOpenLimit?.(row.dataset.lock);
@@ -227,7 +301,7 @@ export function renderShell(root, { onOpenNode, onConnect, onCreateWallet, onImp
   // Solde sur une seule ligne : si montant + unité dépassent la largeur de la carte,
   // la taille du texte est réduite juste assez (jamais sous 22 px).
   const balanceEl = $('#balance');
-  function fitBalance() {
+  function fitBalance(): void {
     delete balanceEl.dataset.fit;
     balanceEl.style.removeProperty('--balance-fit');
     const avail = balanceEl.clientWidth;
@@ -242,27 +316,34 @@ export function renderShell(root, { onOpenNode, onConnect, onCreateWallet, onImp
       balanceEl.style.setProperty('--balance-fit', `${size}px`);
     }
   }
-  new ResizeObserver(() => fitBalance()).observe(balanceEl.parentElement);
+  const balanceCard = balanceEl.parentElement;
+  if (!balanceCard) throw new TypeError('Carte du solde introuvable.');
+  new ResizeObserver(() => fitBalance()).observe(balanceCard);
   new MutationObserver(() => fitBalance()).observe(balanceEl, { childList: true, characterData: true, subtree: true });
   document.fonts?.ready.then(fitBalance);
 
   // Équivalent en dollars : recalculé à chaque changement de solde ou de cours.
-  const fiat = { sompi: null, networkId: null, price: null };
-  function renderFiat() {
+  const fiat: { sompi: bigint | null; networkId: string | null; price: PriceState | null } = { sompi: null, networkId: null, price: null };
+  function renderFiat(): void {
     const line = $('#balance-usd');
     const priceLine = $('#kas-price');
-    const usd = fiat.price?.usd ?? null;
+    const price = fiat.price;
+    const usd = price?.usd ?? null;
     priceLine.hidden = usd == null;
-    if (usd != null) {
-      const stale = fiat.price.error && fiat.price.at && Date.now() - fiat.price.at.getTime() > 5 * 60_000;
+    if (price && usd != null) {
+      // Un cours connu porte toujours sa date (PriceFeed).
+      const at = price.at;
+      if (!at) throw new TypeError("Cannot read properties of null (reading 'toLocaleTimeString')");
+      const stale = price.error && at && Date.now() - at.getTime() > 5 * 60_000;
       priceLine.textContent = `1 KAS = ${formatUnitPrice(usd)}`
-        + (stale ? ` · cours de ${fiat.price.at.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}` : '');
-      priceLine.title = `Cours indicatif (${fiat.price.source}), mis à jour à ${fiat.price.at.toLocaleTimeString('fr-FR')}`;
+        + (stale ? ` · cours de ${at.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}` : '');
+      priceLine.title = `Cours indicatif (${String(price.source)}), mis à jour à ${at.toLocaleTimeString('fr-FR')}`;
     }
     const testnet = fiat.networkId?.startsWith('testnet');
     if (fiat.sompi == null || (usd == null && !testnet)) { line.hidden = true; return; }
     line.hidden = false;
-    line.textContent = testnet ? 'Les TKAS de testnet n’ont pas de valeur' : `≈ ${formatUsd(sompiToUsd(fiat.sompi, usd))}`;
+    // usd est connu hors testnet ; formatUsd(null) et formatUsd(0) donnent le même texte.
+    line.textContent = testnet ? 'Les TKAS de testnet n’ont pas de valeur' : `≈ ${formatUsd(sompiToUsd(fiat.sompi, usd) ?? 0)}`;
     line.dataset.test = String(!!testnet);
   }
 
@@ -270,11 +351,11 @@ export function renderShell(root, { onOpenNode, onConnect, onCreateWallet, onImp
     /** Conteneur de la vue Réglages (rempli par le menu). */
     settingsHost: $('#settings-host'),
     showView,
-    setPrice(p) {
+    setPrice(p: PriceState | null | undefined) {
       fiat.price = p?.usd != null ? p : null;
       renderFiat();
     },
-    setBalance(b, networkId) {
+    setBalance(b: BalanceState, networkId: string) {
       fiat.sompi = b.sompi ?? null;
       fiat.networkId = networkId;
       renderFiat();
@@ -312,28 +393,28 @@ export function renderShell(root, { onOpenNode, onConnect, onCreateWallet, onImp
       }
     },
     /** @param {{address: string, index: number}|null} receive adresse de réception actuelle (suit la rotation) */
-    setWallet(wallet, receive) {
+    setWallet(wallet: WalletView | null, receive: ReceiveRef | null) {
       const address = receive?.address ?? null;
       $('#wallet-banner').hidden = !!wallet;
-      $('#receive-btn').disabled = !wallet;
-      $('#send-btn').disabled = !wallet;
+      button('#receive-btn').disabled = !wallet;
+      button('#send-btn').disabled = !wallet;
       $('#send-btn').title = wallet ? '' : "Disponible après création d'un wallet";
       $('#receive-btn').title = wallet ? '' : "Disponible après création d'un wallet";
-      $('#account-name').textContent = wallet ? wallet.name : 'kCovenants';
+      $('#account-name').textContent = wallet ? text(wallet.name) : 'kCovenants';
       $('#account-sub').textContent = wallet
         ? (address ? shortAddress(address) : '…')
         : 'Aucun wallet configuré';
-      $('#account-sub').title = address ? `Adresse de réception n° ${receive.index} : ${address}` : '';
+      $('#account-sub').title = address && receive ? `Adresse de réception n° ${receive.index} : ${address}` : '';
       $('#addr-summary').hidden = !wallet;
-      $('#new-timelock').disabled = !wallet;
-      $('#new-vault').disabled = !wallet;
-      $('#new-limit').disabled = !wallet;
-      $('#new-whitelist').disabled = !wallet;
-      $('#new-deadman').disabled = !wallet;
-      $('#protect-btn').disabled = !wallet;
+      button('#new-timelock').disabled = !wallet;
+      button('#new-vault').disabled = !wallet;
+      button('#new-limit').disabled = !wallet;
+      button('#new-whitelist').disabled = !wallet;
+      button('#new-deadman').disabled = !wallet;
+      button('#protect-btn').disabled = !wallet;
     },
     /** rows : [{ address, unlockAt, amount (sompi|null), open, status }] */
-    setLocks(rows, { unit, now, format, when }) {
+    setLocks(rows: readonly CovenantRow[], { unit, now, format, when }: { unit: string; now: number; format: (v: bigint) => string; when: (ms: number) => string }) {
       const list = $('#cov-list');
       $('#home-cov-count').textContent = String(rows.filter((r) => r.amount == null || r.amount > 0n).length);
       if (!rows.length) {
@@ -341,10 +422,10 @@ export function renderShell(root, { onOpenNode, onConnect, onCreateWallet, onImp
         list.querySelector('.lock-list')?.remove();
         list.querySelector('.cov-total')?.remove();
         const empty = list.querySelector('.empty');
-        if (empty) empty.hidden = false;
+        if (empty instanceof HTMLElement) empty.hidden = false;
         return;
       }
-      list.querySelector('.empty').hidden = true;
+      find(list, '.empty', HTMLElement).hidden = true;
       let total = 0n;
       const items = rows.map((r) => {
         if (r.amount && !r.noTotal) total += r.amount;
@@ -384,16 +465,16 @@ export function renderShell(root, { onOpenNode, onConnect, onCreateWallet, onImp
           <span class="tx-amount">${r.amount == null ? '—' : format(r.amount)} <small>${unit}</small></span>
         </button></li>`;
       });
-      let ul = list.querySelector('.lock-list');
+      let ul: Element | null = list.querySelector('.lock-list');
       if (!ul) { ul = document.createElement('ul'); ul.className = 'lock-list'; list.appendChild(ul); }
       ul.innerHTML = items.join('');
-      let tot = list.querySelector('.cov-total');
+      let tot: Element | null = list.querySelector('.cov-total');
       if (!tot) { tot = document.createElement('div'); tot.className = 'cov-total'; list.appendChild(tot); }
       tot.textContent = total > 0n ? `${format(total)} ${unit} sous covenant (non compris dans le solde)` : '';
       $('#home-cov-total').textContent = total > 0n ? `${format(total)} ${unit}` : '—';
     },
     /** Rotation de l'adresse de réception : met à jour la barre supérieure. */
-    setReceive(receive) {
+    setReceive(receive: ReceiveRef | null | undefined) {
       if (!receive?.address) return;
       const sub = $('#account-sub');
       const text = shortAddress(receive.address);
@@ -401,14 +482,14 @@ export function renderShell(root, { onOpenNode, onConnect, onCreateWallet, onImp
       sub.textContent = text;
       sub.title = `Adresse de réception n° ${receive.index} : ${receive.address}`;
     },
-    setAddressSummary(text) { $('#addr-summary-line').textContent = text; },
-    update(state) {
+    setAddressSummary(line: string) { $('#addr-summary-line').textContent = line; },
+    update(state: ConnectionState) {
       const meta = STATUS_META[state.status];
       const chip = $('#net-chip');
       chip.dataset.tone = meta.tone;
-      chip.querySelector('.net-label').textContent =
+      find(chip, '.net-label', HTMLElement).textContent =
         state.status === Status.CONNECTED || state.status === Status.UNSYNCED
-          ? state.info?.networkId ?? state.networkId
+          ? text(state.info?.networkId ?? state.networkId)
           : meta.label;
 
       $('#network-line').textContent = `Réseau : ${state.networkId ?? '—'}`;
@@ -418,7 +499,7 @@ export function renderShell(root, { onOpenNode, onConnect, onCreateWallet, onImp
       banner.hidden = !showBanner;
       banner.dataset.tone = state.status === Status.ERROR ? 'err' : 'off';
       $('#banner-text').textContent = state.status === Status.ERROR
-        ? state.error
+        ? text(state.error)
         : 'Connectez-vous au testnet Kaspa pour commencer.';
       $('#banner-connect').textContent = state.status === Status.ERROR ? 'Réessayer' : 'Se connecter';
 
@@ -431,7 +512,7 @@ export function renderShell(root, { onOpenNode, onConnect, onCreateWallet, onImp
   };
 }
 
-function shortAddress(a) {
+function shortAddress(a: string): string {
   const [prefix, body] = a.split(':');
   return body ? `${prefix}:${body.slice(0, 6)}…${body.slice(-6)}` : a;
 }
