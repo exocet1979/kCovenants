@@ -5,7 +5,7 @@
 // La phrase n'existe qu'en mémoire pendant le parcours et n'est enregistrée que chiffrée.
 import { previewImport, createWallet, deleteWallet, normalizePhrase, DERIVATION_PATH } from '../wallet/wallet.ts';
 import { formatKas, unitFor } from '../wallet/balance.ts';
-import { renderPasswordStep } from './password-step.js';
+import { renderPasswordStep } from './password-step.ts';
 import { escapeHtml } from './status.ts';
 
 export function createImportFlow(root, { connection, getNetworkId, onImported }) {
