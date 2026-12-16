@@ -7,8 +7,24 @@ import { previewImport, createWallet, deleteWallet, normalizePhrase, DERIVATION_
 import { formatKas, unitFor } from '../wallet/balance.ts';
 import { renderPasswordStep } from './password-step.ts';
 import { escapeHtml } from './status.ts';
+import { el as find, all } from './dom.ts';
+import type { BalancesRpc } from '../wallet/addresses.ts';
+import { errorMessage } from '../util/json.ts';
 
-export function createImportFlow(root, { connection, getNetworkId, onImported }) {
+/** Données publiques dérivées de la phrase saisie. */
+type ImportPreview = Awaited<ReturnType<typeof previewImport>>;
+/** Wallet importé (vue publique, sans le coffre chiffré). */
+export type ImportedWallet = Awaited<ReturnType<typeof createWallet>>;
+
+export interface ImportFlow {
+  open(): void;
+}
+
+export function createImportFlow(root: HTMLElement, { connection, getNetworkId, onImported }: {
+  connection: { readonly isReady: boolean; readonly rpc: BalancesRpc | null };
+  getNetworkId: () => string;
+  onImported: (wallet: ImportedWallet) => void;
+}): ImportFlow {
   const el = document.createElement('div');
   el.className = 'sheet';
   el.hidden = true;
@@ -28,36 +44,39 @@ export function createImportFlow(root, { connection, getNetworkId, onImported })
     </div>
   `;
   root.appendChild(el);
-  const body = el.querySelector('[data-body]');
-  const steps = [...el.querySelectorAll('.stepper li')];
+  const body = find(el, '[data-body]', HTMLElement);
+  const steps = all(el, '.stepper li', HTMLElement);
 
-  let words = null;      // mots saisis (mémoire uniquement)
+  let words: string[] | null = null;      // mots saisis (mémoire uniquement)
   let wordCount = 24;
-  let preview = null;    // données publiques dérivées
-  let password = null;
+  let preview: ImportPreview | null = null;    // données publiques dérivées
+  let password: string | null = null;
   let step = 0;
   let busy = false;
 
-  function wipe() {
+  // Posé par l'étape 2 avant les étapes qui le lisent.
+  const previewOf = (): ImportPreview => { if (!preview) throw new TypeError("Cannot read properties of null (reading 'wordCount')"); return preview; };
+
+  function wipe(): void {
     words = null; preview = null; password = null; wordCount = 24;
     body.innerHTML = '';
   }
-  function close() { if (busy) return; wipe(); el.hidden = true; }
-  function go(n) {
+  function close(): void { if (busy) return; wipe(); el.hidden = true; }
+  function go(n: number): void {
     step = n;
     steps.forEach((li, i) => { li.dataset.state = i < n ? 'done' : i === n ? 'current' : ''; });
     body.innerHTML = '';
     [renderIntro, renderPhrase, renderPreview, renderPassword, renderConfirm][n]();
-    el.querySelector('.sheet-panel').scrollTop = 0;
+    find(el, '.sheet-panel', HTMLElement).scrollTop = 0;
   }
 
-  el.querySelector('[data-back]').addEventListener('click', () => {
+  find(el, '[data-back]', HTMLElement).addEventListener('click', () => {
     if (busy) return;
     if (step === 0) close(); else go(step - 1);
   });
 
   // --- 1. Avertissements ---------------------------------------------------
-  function renderIntro() {
+  function renderIntro(): void {
     body.innerHTML = `
       <section class="card prose">
         <h2>Avant d’importer</h2>
@@ -71,14 +90,14 @@ export function createImportFlow(root, { connection, getNetworkId, onImported })
       </section>
       <button class="btn btn-primary btn-block" data-next disabled>Saisir ma phrase</button>
     `;
-    const boxes = [...body.querySelectorAll('input[type="checkbox"]')];
-    const next = body.querySelector('[data-next]');
+    const boxes = all(body, 'input[type="checkbox"]', HTMLInputElement);
+    const next = find(body, '[data-next]', HTMLButtonElement);
     boxes.forEach((b) => b.addEventListener('change', () => { next.disabled = !boxes.every((x) => x.checked); }));
     next.addEventListener('click', () => go(1));
   }
 
   // --- 2. Saisie -------------------------------------------------------------
-  function renderPhrase() {
+  function renderPhrase(): void {
     body.innerHTML = `
       <section class="card prose">
         <h2>Phrase de récupération</h2>
@@ -98,29 +117,30 @@ export function createImportFlow(root, { connection, getNetworkId, onImported })
         </form>
       </section>
     `;
-    const grid = body.querySelector('[data-grid]');
-    const form = body.querySelector('[data-form]');
-    const err = body.querySelector('[data-err]');
-    const toggle = body.querySelector('[data-toggle]');
+    const grid = find(body, '[data-grid]', HTMLElement);
+    const form = find(body, '[data-form]', HTMLFormElement);
+    const err = find(body, '[data-err]', HTMLElement);
+    const toggle = find(body, '[data-toggle]', HTMLElement);
 
-    const build = (prefill = []) => {
+    const build = (prefill: readonly string[] = []) => {
       grid.innerHTML = Array.from({ length: wordCount }, (_, i) => `
         <li><input type="text" data-i="${i}" aria-label="Mot ${i + 1}" autocomplete="off" autocapitalize="off"
              autocorrect="off" spellcheck="false" value="${escapeHtml(prefill[i] ?? '')}" /></li>`).join('');
     };
-    const inputs = () => [...grid.querySelectorAll('input')];
+    const inputs = (): HTMLInputElement[] => all(grid, 'input', HTMLInputElement);
     build(words ?? []);
 
-    body.querySelector('[data-count]').addEventListener('change', (e) => {
+    find(body, '[data-count]', HTMLElement).addEventListener('change', (e) => {
       const kept = inputs().map((i) => i.value);
-      wordCount = Number(e.target.value);
+      // e.target : un des deux boutons radio.
+      wordCount = Number(e.target instanceof HTMLInputElement ? e.target.value : undefined);
       build(kept);
     });
     toggle.addEventListener('click', () => {
       const masked = grid.classList.toggle('masked');
       toggle.textContent = masked ? 'Afficher les mots' : 'Masquer les mots';
     });
-    body.querySelector('[data-clear]').addEventListener('click', () => { inputs().forEach((i) => { i.value = ''; }); inputs()[0].focus(); });
+    find(body, '[data-clear]', HTMLElement).addEventListener('click', () => { inputs().forEach((i) => { i.value = ''; }); inputs()[0].focus(); });
 
     // Coller une phrase complète : répartition sur les cases (et choix automatique de 12/24).
     grid.addEventListener('paste', (e) => {
@@ -130,17 +150,18 @@ export function createImportFlow(root, { connection, getNetworkId, onImported })
       e.preventDefault();
       if (parts.length === 12 || parts.length === 24) {
         wordCount = parts.length;
-        body.querySelector(`input[name="wc"][value="${wordCount}"]`).checked = true;
+        find(body, `input[name="wc"][value="${wordCount}"]`, HTMLInputElement).checked = true;
         build(parts);
       } else {
-        const start = Number(e.target.dataset.i ?? 0);
+        const start = Number((e.target instanceof HTMLElement ? e.target.dataset.i : undefined) ?? 0);
         parts.forEach((w, k) => { const inp = inputs()[start + k]; if (inp) inp.value = w; });
       }
     });
     // Espace ou Entrée : passer au mot suivant.
     grid.addEventListener('keydown', (e) => {
-      if ((e.key === ' ' || e.key === 'Enter') && e.target.dataset.i !== undefined) {
-        const nextInput = inputs()[Number(e.target.dataset.i) + 1];
+      const i = e.target instanceof HTMLElement ? e.target.dataset.i : undefined;
+      if ((e.key === ' ' || e.key === 'Enter') && i !== undefined) {
+        const nextInput = inputs()[Number(i) + 1];
         if (nextInput) { e.preventDefault(); nextInput.focus(); }
       }
     });
@@ -155,7 +176,7 @@ export function createImportFlow(root, { connection, getNetworkId, onImported })
         err.textContent = 'Chaque case doit contenir un seul mot (lettres minuscules).';
         return;
       }
-      const btn = form.querySelector('button[type="submit"]');
+      const btn = find(form, 'button[type="submit"]', HTMLButtonElement);
       btn.disabled = true;
       btn.textContent = 'Vérification…';
       try {
@@ -167,16 +188,17 @@ export function createImportFlow(root, { connection, getNetworkId, onImported })
         btn.disabled = false;
         btn.textContent = 'Continuer';
         err.hidden = false;
-        err.textContent = ex?.message || String(ex);
+        err.textContent = errorMessage(ex);
       }
     });
     inputs()[0].focus();
   }
 
   // --- 3. Aperçu ---------------------------------------------------------------
-  function renderPreview() {
+  function renderPreview(): void {
     const net = getNetworkId();
     const unit = unitFor(net);
+    const preview = previewOf();
     body.innerHTML = `
       <section class="card prose">
         <h2>Est-ce bien votre wallet ?</h2>
@@ -187,19 +209,25 @@ export function createImportFlow(root, { connection, getNetworkId, onImported })
       <button class="btn btn-primary btn-block" data-next>C’est mon wallet, continuer</button>
       <button class="btn btn-ghost btn-block" data-retype>Ressaisir la phrase</button>
     `;
-    body.querySelector('[data-next]').addEventListener('click', () => go(3));
-    body.querySelector('[data-retype]').addEventListener('click', () => { words = null; preview = null; go(1); });
-    scanBalances(body.querySelector('[data-scan]'), unit);
+    find(body, '[data-next]', HTMLElement).addEventListener('click', () => go(3));
+    find(body, '[data-retype]', HTMLElement).addEventListener('click', () => { words = null; resetPreview(); go(1); });
+    scanBalances(find(body, '[data-scan]', HTMLElement), unit);
   }
 
-  async function scanBalances(box, unit) {
+  // `preview = null` depuis une fonction où `preview` désigne la copie locale de l'étape.
+  function resetPreview(): void { preview = null; }
+
+  async function scanBalances(box: HTMLElement, unit: string): Promise<void> {
     if (!connection.isReady) {
       box.innerHTML = '<span class="muted">Aucun nœud connecté : le solde ne peut pas être vérifié maintenant.</span>';
       return;
     }
+    const preview = previewOf();
     const all = [...preview.receive, ...preview.change];
     try {
-      const { entries } = await connection.rpc.getBalancesByAddresses({ addresses: all });
+      const rpc = connection.rpc;
+      if (!rpc) throw new TypeError("Cannot read properties of null (reading 'getBalancesByAddresses')");
+      const { entries } = await rpc.getBalancesByAddresses({ addresses: all });
       if (!box.isConnected) return;
       const byAddr = new Map(entries.map((x) => [x.address?.toString?.() ?? String(x.address), BigInt(x.balance ?? 0n)]));
       const main = byAddr.get(preview.receive[0]) ?? 0n;
@@ -219,17 +247,18 @@ export function createImportFlow(root, { connection, getNetworkId, onImported })
         ${main === 0n && others === 0n ? '<p class="hint">Aucun fonds trouvé sur ces adresses. Si vous attendiez un solde, vérifiez la phrase et le réseau sélectionné.</p>' : ''}
       `;
     } catch (ex) {
-      if (box.isConnected) box.innerHTML = `<span class="field-error">Vérification du solde impossible : ${escapeHtml(ex?.message || String(ex))}</span>`;
+      if (box.isConnected) box.innerHTML = `<span class="field-error">Vérification du solde impossible : ${escapeHtml(errorMessage(ex))}</span>`;
     }
   }
 
   // --- 4. Mot de passe ---------------------------------------------------------
-  function renderPassword() {
+  function renderPassword(): void {
     renderPasswordStep(body, { onDone: (pw) => { password = pw; go(4); } });
   }
 
   // --- 5. Confirmation ---------------------------------------------------------
-  function renderConfirm() {
+  function renderConfirm(): void {
+    const preview = previewOf();
     body.innerHTML = `
       <section class="card prose">
         <h2>Récapitulatif</h2>
@@ -249,20 +278,22 @@ export function createImportFlow(root, { connection, getNetworkId, onImported })
       </section>
       <button class="btn btn-primary btn-block" data-create disabled>Importer le wallet</button>
     `;
-    const ack = body.querySelector('[data-ack]');
-    const btn = body.querySelector('[data-create]');
-    const err = body.querySelector('[data-err]');
+    const ack = find(body, '[data-ack]', HTMLInputElement);
+    const btn = find(body, '[data-create]', HTMLButtonElement);
+    const err = find(body, '[data-err]', HTMLElement);
     ack.addEventListener('change', () => { btn.disabled = !ack.checked; });
     btn.addEventListener('click', async () => {
       busy = true;
       btn.disabled = true;
       btn.textContent = 'Chiffrement…';
       try {
+        // Posés aux étapes 2 et 4, avant que ce bouton existe.
+        if (words === null || password === null) throw new Error('Parcours d’import incomplet.');
         const wallet = await createWallet({
           phrase: words.join(' '),
           password,
           wordCount: preview.wordCount,
-          name: body.querySelector('[data-name]').value.trim() || 'Wallet importé',
+          name: find(body, '[data-name]', HTMLInputElement).value.trim() || 'Wallet importé',
           origin: 'imported',
         });
         if (wallet.accountXpub !== preview.accountXpub) {
@@ -278,7 +309,7 @@ export function createImportFlow(root, { connection, getNetworkId, onImported })
         btn.disabled = false;
         btn.textContent = 'Importer le wallet';
         err.hidden = false;
-        err.textContent = e?.message || String(e);
+        err.textContent = errorMessage(e);
       }
     });
   }
@@ -293,7 +324,7 @@ export function createImportFlow(root, { connection, getNetworkId, onImported })
   };
 }
 
-function shortAddr(a) {
+function shortAddr(a: string): string {
   const [p, b] = a.split(':');
   return `${p}:${b.slice(0, 8)}…${b.slice(-8)}`;
 }
