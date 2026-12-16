@@ -10,7 +10,7 @@ import { initTheme } from './ui/theme.ts';
 import { createSendScreen } from './ui/send.ts';
 import { loadSettings, saveSettings } from './settings.ts';
 import { loadWallet, deleteWallet, listWallets, setActiveWallet } from './wallet/wallet.ts';
-import { createWalletsScreen } from './ui/wallets.js';
+import { createWalletsScreen } from './ui/wallets.ts';
 import { AddressBook, clearAddressBook } from './wallet/addresses.ts';
 import { createAddressesScreen } from './ui/addresses.ts';
 import { createTimeLockUI, relative } from './ui/timelock.ts';
