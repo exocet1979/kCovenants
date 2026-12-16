@@ -14,6 +14,54 @@ import { shortAddr } from './vault.ts';
 import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.ts';
 import { escapeHtml } from './status.ts';
 import { backupActionsHtml, bindBackupActions } from './backup-file.ts';
+import { el as find, all, control } from './dom.ts';
+import { bookOf, rpcFor, walletOf } from './context.ts';
+import type { CovenantContext } from './context.ts';
+import type { PreparedSend, SendConnection, SendResult } from '../wallet/send.ts';
+import type { DeadmanParams, DeadmanPlan, DeadmanRef, DeadmanRole, DeadmanState } from '../covenants/deadman.ts';
+import type { CompiledProgram } from '../covenants/program.ts';
+import { errorMessage, prop } from '../util/json.ts';
+
+/** Fiche d'un dead man switch dans le registre local (données publiques uniquement). */
+export interface StoredDeadman extends DeadmanRef {
+  readonly kind?: string;
+  /** Rôle du wallet qui a enregistré la fiche. */
+  readonly role?: DeadmanRole | null;
+  readonly heirAddress?: string;
+  /** Montant déposé à la création (sompi, en texte). */
+  readonly amount?: string;
+  readonly createdAt?: number;
+  readonly imported?: boolean;
+  readonly status?: string;
+  readonly fundTxId?: string;
+  readonly covenantId?: string;
+  readonly lastTxId?: string;
+  readonly lastOp?: DeadmanPlan['op'];
+  /** Date (ms) du dernier signe de vie envoyé depuis cet appareil. */
+  readonly lastCheckin?: number;
+}
+
+/** Événement transmis à l'app : dépôt (sent + plan PreparedSend), opération (deadmanOp + txid + plan) ou import ({}). */
+export interface DeadmanChange {
+  sent?: SendResult;
+  plan?: PreparedSend | DeadmanPlan<StoredDeadman>;
+  deadmanOp?: DeadmanPlan['op'];
+  txid?: string;
+}
+
+export interface DeadmanUI {
+  openCreate(): void;
+  openDetail(dm: StoredDeadman): void;
+}
+
+/** Champs ajoutés par l'écran à la fiche d'un dead man switch créé ici. */
+interface StoredDeadmanExtra { role: DeadmanRole; heirAddress: string; amount: string }
+
+/** Saisie en cours du formulaire de création. */
+interface DeadmanDraft { amount: string; heir: string; period: string }
+
+/** Création vérifiée, présentée pour confirmation. */
+interface CreateReview { plan: PreparedSend; params: DeadmanParams; built: CompiledProgram }
 
 const DAY = 86_400_000;
 const PERIODS = [
@@ -26,7 +74,7 @@ const PERIODS = [
 const BACK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>';
 
 /** Durée lisible d'une période d'inactivité (score DAA). */
-export function inactivityText(daa) {
+export function inactivityText(daa: number): string {
   const ms = daaToMs(daa);
   const p = PERIODS.find((x) => Math.abs(ms - x.ms) < 1000);
   if (p) return p.label;
@@ -39,7 +87,7 @@ export function inactivityText(daa) {
 }
 
 /** Texte d'état court, partagé avec la liste des covenants. */
-export function deadmanStatusText(st, role) {
+export function deadmanStatusText(st: DeadmanState, role: DeadmanRole | null | undefined): string {
   if (st.total === 0n) return 'Vide';
   if (role === 'heir') {
     return st.claimable.length ? 'Réclamable maintenant' : `Réclamable ${relative(daaToMs(st.remainingDaa))} sans signe de vie`;
@@ -47,7 +95,11 @@ export function deadmanStatusText(st, role) {
   return st.remainingDaa <= 0 ? 'Échéance dépassée : signe de vie urgent' : `Signe de vie avant ${relative(daaToMs(st.remainingDaa)).replace(/^dans /, '')}`;
 }
 
-export function createDeadmanUI(root, { connection, getContext, onChanged }) {
+export function createDeadmanUI(root: HTMLElement, { connection, getContext, onChanged }: {
+  connection: SendConnection;
+  getContext: () => CovenantContext;
+  onChanged?: (change: DeadmanChange) => void;
+}): DeadmanUI {
   const el = document.createElement('div');
   el.className = 'sheet';
   el.hidden = true;
@@ -63,11 +115,11 @@ export function createDeadmanUI(root, { connection, getContext, onChanged }) {
       <div class="step-body" data-body></div>
     </div>`;
   root.appendChild(el);
-  const body = el.querySelector('[data-body]');
-  const title = el.querySelector('[data-title]');
+  const body = find(el, '[data-body]', HTMLElement);
+  const title = find(el, '[data-title]', HTMLElement);
   let busy = false;
-  let back = null;
-  let timer = null;
+  let back: (() => void) | null = null;
+  let timer: ReturnType<typeof setInterval> | undefined;
 
   const ctx = () => getContext(); // { wallet, book, networkId, address, balance }
   const unit = () => unitFor(ctx().networkId);
@@ -77,25 +129,27 @@ export function createDeadmanUI(root, { connection, getContext, onChanged }) {
     body.innerHTML = '';
     clearInterval(timer);
   };
-  el.querySelector('[data-back]').addEventListener('click', () => { if (!busy) (back ?? close)(); });
+  find(el, '[data-back]', HTMLElement).addEventListener('click', () => { if (!busy) (back ?? close)(); });
   el.addEventListener('click', (e) => { if (e.target === el) close(); });
-  const show = (t, html, onBack = null) => {
+  const show = (t: string, html: string, onBack: (() => void) | null = null): void => {
     title.textContent = t;
     body.innerHTML = html;
     back = onBack;
     clearInterval(timer);
   };
-  const fail = (sel, msg) => { const x = body.querySelector(sel); if (x) { x.hidden = false; x.textContent = msg; } };
-  const feeRate = async () => {
-    const tiers = await getFeeTiers(connection.rpc);
+  const fail = (sel: string, msg: string): void => { const x = body.querySelector(sel); if (x instanceof HTMLElement) { x.hidden = false; x.textContent = msg; } };
+  const feeRate = async (): Promise<number> => {
+    const tiers = await getFeeTiers(rpcFor(connection, 'getFeeEstimate'));
     return (tiers.find((t) => t.id === 'normal') ?? tiers[0]).feeRate;
   };
 
   // --- Création -------------------------------------------------------------------
-  let draft = null;
+  let draft: DeadmanDraft | null = null;
+  // Posé par le formulaire avant le récapitulatif.
+  const draftOf = (): DeadmanDraft => { if (!draft) throw new TypeError("Cannot read properties of null (reading 'heir')"); return draft; };
 
-  function renderCreate() {
-    const d = draft ?? { amount: '', heir: '', period: '6mo' };
+  function renderCreate(): void {
+    const d: DeadmanDraft = draft ?? { amount: '', heir: '', period: '6mo' };
     const prefix = ctx().networkId.startsWith('testnet') ? 'kaspatest:' : 'kaspa:';
     show('Nouveau dead man switch', `
       <section class="card prose tl-intro">
@@ -133,47 +187,55 @@ export function createDeadmanUI(root, { connection, getContext, onChanged }) {
         <p class="muted small">Ce wallet est le bénéficiaire d’un dead man switch ?</p>
         <button type="button" class="btn btn-ghost btn-sm" data-import>Importer une sauvegarde</button>
       </section>`);
-    const fm = body.querySelector('[data-form]');
-    body.querySelector('[data-import]').addEventListener('click', () => renderImport(renderCreate));
-    body.querySelectorAll('[data-period]').forEach((b) => b.addEventListener('click', () => {
-      body.querySelectorAll('[data-period]').forEach((x) => x.classList.toggle('on', x === b));
+    const fm = find(body, '[data-form]', HTMLFormElement);
+    const amountField = () => control(fm, 'amount', HTMLInputElement);
+    find(body, '[data-import]', HTMLElement).addEventListener('click', () => renderImport(renderCreate));
+    all(body, '[data-period]', HTMLElement).forEach((b) => b.addEventListener('click', () => {
+      all(body, '[data-period]', HTMLElement).forEach((x) => x.classList.toggle('on', x === b));
     }));
     fm.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (busy) return;
-      body.querySelectorAll('.field-error, [data-err]').forEach((x) => { x.hidden = true; });
-      const period = body.querySelector('[data-period].on')?.dataset.period ?? '6mo';
-      draft = { amount: fm.amount.value, heir: fm.heir.value.trim(), period };
-      try { parseKasAmount(fm.amount.value); } catch (ex) { fail('[data-err-amount]', ex.message); return; }
-      if (!draft.heir) { fail('[data-err-heir]', 'Indiquez l’adresse du wallet du bénéficiaire.'); return; }
+      all(body, '.field-error, [data-err]', HTMLElement).forEach((x) => { x.hidden = true; });
+      const on = body.querySelector('[data-period].on');
+      const period = (on instanceof HTMLElement ? on.dataset.period : undefined) ?? '6mo';
+      const current: DeadmanDraft = { amount: amountField().value, heir: control(fm, 'heir', HTMLInputElement).value.trim(), period };
+      draft = current;
+      // parseKasAmount ne lève que des SendError (message toujours présent).
+      try { parseKasAmount(amountField().value); } catch (ex) { fail('[data-err-amount]', String(prop(ex, 'message'))); return; }
+      if (!current.heir) { fail('[data-err-heir]', 'Indiquez l’adresse du wallet du bénéficiaire.'); return; }
       const c = ctx();
-      if (c.book.lookup(draft.heir)) {
+      if (bookOf(c).lookup(current.heir)) {
         fail('[data-err-heir]', 'Cette adresse appartient à CE wallet : le bénéficiaire doit avoir son propre wallet.');
         return;
       }
-      const btn = fm.querySelector('button[type="submit"]');
+      const btn = find(fm, 'button[type="submit"]', HTMLButtonElement);
       busy = true; btn.disabled = true; btn.textContent = 'Compilation du contrat…';
       try {
-        const periodMs = PERIODS.find((x) => x.id === period).ms;
-        const params = await newDeadmanParams(c.wallet, { heirAddress: draft.heir, periodMs }, c.networkId);
+        const choice = PERIODS.find((x) => x.id === period);
+        // Chaque puce porte l'id d'une période.
+        if (!choice) throw new TypeError("Cannot read properties of undefined (reading 'ms')");
+        const periodMs = choice.ms;
+        const params = await newDeadmanParams(walletOf(c), { heirAddress: current.heir, periodMs }, c.networkId);
         const built = await buildDeadman(params, c.networkId);
         btn.textContent = 'Estimation…';
         const plan = await prepareSend({
-          connection, book: c.book, to: built.address, amount: fm.amount.value, max: false, feeRate: await feeRate(), networkId: c.networkId, genesis: true,
+          connection, book: bookOf(c), to: built.address, amount: amountField().value, max: false, feeRate: await feeRate(), networkId: c.networkId, genesis: true,
         });
         busy = false;
         renderCreateReview({ plan, params, built });
       } catch (ex) {
         busy = false; btn.disabled = false; btn.textContent = 'Vérifier le dead man switch';
         const code = ex instanceof SendError ? ex.code : null;
-        fail(code === 'amount' ? '[data-err-amount]' : code === 'heir' || code === 'recovery' ? '[data-err-heir]' : '[data-err]', ex?.message || String(ex));
+        fail(code === 'amount' ? '[data-err-amount]' : code === 'heir' || code === 'recovery' ? '[data-err-heir]' : '[data-err]', errorMessage(ex));
       }
     });
   }
 
-  function renderCreateReview({ plan, params, built }, message) {
+  function renderCreateReview({ plan, params, built }: CreateReview, message?: string): void {
     const u = unit();
-    const dm = deadmanRecord(params, built, { role: 'owner', heirAddress: draft.heir, amount: String(plan.received) });
+    const draft = draftOf();
+    const dm = deadmanRecord(params, built, { role: 'owner', heirAddress: draft.heir, amount: String(plan.received) } satisfies StoredDeadmanExtra);
     const per = inactivityText(params.inactivityDaa);
     show('Confirmer le dead man switch', `
       <section class="card review">
@@ -221,22 +283,26 @@ export function createDeadmanUI(root, { connection, getContext, onChanged }) {
         <div class="inline-error" data-err ${message ? '' : 'hidden'}>${message ? escapeHtml(message) : ''}</div>
         <button class="btn btn-primary btn-block" type="submit" disabled>Signer et créer</button>
       </form>`, () => renderCreate());
-    const fm = body.querySelector('[data-form]');
-    const btn = fm.querySelector('button[type="submit"]');
-    fm.ack.addEventListener('change', () => { btn.disabled = !fm.ack.checked; });
+    const fm = find(body, '[data-form]', HTMLFormElement);
+    const btn = find(fm, 'button[type="submit"]', HTMLButtonElement);
+    const ack = () => control(fm, 'ack', HTMLInputElement);
+    const pwField = () => control(fm, 'pw', HTMLInputElement);
+    ack().addEventListener('change', () => { btn.disabled = !ack().checked; });
     bindBackup(body, dm, plan.networkId);
     fm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (busy || !fm.ack.checked) return;
-      const pw = fm.pw.value;
-      fm.pw.value = '';
+      if (busy || !ack().checked) return;
+      const pw = pwField().value;
+      pwField().value = '';
       if (!pw) return;
       busy = true; btn.disabled = true; btn.textContent = 'Signature et diffusion…';
       const c = ctx();
-      saveDeadman(c.address, c.networkId, { ...dm, status: 'pending' });
+      const pending: StoredDeadman = { ...dm, status: 'pending' };
+      saveDeadman(String(c.address), c.networkId, pending);
       try {
-        const res = await executeSend({ connection, book: c.book, plan, password: pw });
-        saveDeadman(c.address, c.networkId, { ...dm, status: 'funded', fundTxId: res.finalTxId, covenantId: res.covenantId ?? undefined });
+        const res = await executeSend({ connection, book: bookOf(c), plan, password: pw });
+        const funded: StoredDeadman = { ...dm, status: 'funded', fundTxId: res.finalTxId, covenantId: res.covenantId ?? undefined };
+        saveDeadman(String(c.address), c.networkId, funded);
         busy = false;
         onChanged?.({ sent: res, plan });
         show('Dead man switch créé', `
@@ -250,24 +316,24 @@ export function createDeadmanUI(root, { connection, getContext, onChanged }) {
             <button class="btn btn-primary btn-block" data-close>Terminé</button>
           </section>`, close);
         bindBackup(body, dm, c.networkId);
-        body.querySelector('[data-close]').addEventListener('click', close);
+        find(body, '[data-close]', HTMLElement).addEventListener('click', close);
       } catch (ex) {
         busy = false;
-        if (!(ex?.txids?.length)) removeDeadman(c.address, c.networkId, dm.address);
+        if (!(prop(prop(ex, 'txids'), 'length'))) removeDeadman(String(c.address), c.networkId, dm.address);
         if (ex instanceof WrongPasswordError) {
           btn.disabled = false; btn.textContent = 'Signer et créer';
           fail('[data-err]', 'Mot de passe incorrect. Rien n’a été signé.');
-          fm.pw.focus();
+          pwField().focus();
           return;
         }
         if (ex instanceof SendError && ex.code === 'changed') { renderCreate(); return; }
-        renderCreateReview({ plan, params, built }, ex?.message || String(ex));
+        renderCreateReview({ plan, params, built }, errorMessage(ex));
       }
     });
   }
 
   // --- Import -----------------------------------------------------------------------
-  function renderImport(onBack = close, message) {
+  function renderImport(onBack: () => void = close, message?: string): void {
     show('Importer un dead man switch', `
       <section class="card prose">
         <p>Choisissez le fichier <span class="mono small">kcovenants-deadman-….json</span> reçu du propriétaire. L’app recompile le contrat
@@ -280,42 +346,45 @@ export function createDeadmanUI(root, { connection, getContext, onChanged }) {
         <div class="inline-error" data-err ${message ? '' : 'hidden'}>${message ? escapeHtml(message) : ''}</div>
         <button class="btn btn-primary btn-block" type="submit">Vérifier et importer</button>
       </form>`, onBack);
-    const fm = body.querySelector('[data-form]');
+    const fm = find(body, '[data-form]', HTMLFormElement);
     fm.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (busy) return;
-      const btn = fm.querySelector('button');
+      const btn = find(fm, 'button', HTMLButtonElement);
       busy = true; btn.disabled = true; btn.textContent = 'Vérification…';
       try {
-        const text = fm.file.files?.[0] ? await fm.file.files[0].text() : fm.text.value;
+        const files = control(fm, 'file', HTMLInputElement).files;
+        const file = files?.[0];
+        const text = file ? await file.text() : control(fm, 'text', HTMLTextAreaElement).value;
         if (!text.trim()) throw new SendError('Choisissez un fichier ou collez son contenu.');
         const c = ctx();
         const dm = await importBackup(text, c.networkId);
-        const role = await roleOf(c.wallet, dm);
+        const role = await roleOf(walletOf(c), dm);
         if (!role) throw new SendError('Ce wallet n’est ni le propriétaire ni le bénéficiaire de ce dead man switch. Import refusé.');
-        saveDeadman(c.address, c.networkId, { ...dm, role, status: 'funded' });
+        const saved: StoredDeadman = { ...dm, role, status: 'funded' };
+        saveDeadman(String(c.address), c.networkId, saved);
         busy = false;
         onChanged?.({});
         renderDetail({ ...dm, role });
       } catch (ex) {
         busy = false;
-        renderImport(onBack, ex?.message || String(ex));
+        renderImport(onBack, errorMessage(ex));
       }
     });
   }
 
   // --- Fiche ------------------------------------------------------------------------
-  async function renderDetail(dm) {
+  async function renderDetail(dm: StoredDeadman): Promise<void> {
     show('Dead man switch', '<section class="card prose"><p class="muted">Lecture du contrat…</p></section>', close);
     const c = ctx();
-    let st = null;
-    let role = null;
-    let error = null;
+    let st: DeadmanState | null = null;
+    let role: DeadmanRole | null = null;
+    let error: string | null = null;
     try {
-      role = await roleOf(c.wallet, dm);
+      role = await roleOf(walletOf(c), dm);
       if (!connection.isReady) throw new Error('Aucun nœud connecté.');
-      st = await deadmanState(connection.rpc, dm);
-    } catch (ex) { error = ex?.message || String(ex); }
+      st = await deadmanState(rpcFor(connection, 'getUtxosByAddresses'), dm);
+    } catch (ex) { error = errorMessage(ex); }
     const u = unit();
     const per = inactivityText(dm.inactivityDaa);
     const empty = st && st.total === 0n;
@@ -342,7 +411,7 @@ export function createDeadmanUI(root, { connection, getContext, onChanged }) {
               <button type="button" class="btn btn-ghost btn-sm" data-maxbtn>Tout retirer</button>
               <small class="field-error" data-err-amount hidden></small></label>
             <label class="field"><span>Destinataire</span>
-              <input name="to" spellcheck="false" value="${escapeHtml(c.book.currentReceive.address)}" required />
+              <input name="to" spellcheck="false" value="${escapeHtml(bookOf(c).currentReceive.address)}" required />
               <small class="muted">Par défaut, votre propre adresse de réception.</small>
               <small class="field-error" data-err-to hidden></small></label>
             <div class="inline-error" data-err hidden></div>
@@ -385,12 +454,15 @@ export function createDeadmanUI(root, { connection, getContext, onChanged }) {
       </section>
       ${actions}`, close);
     bindBackup(body, dm, c.networkId);
-    body.querySelector('[data-op="checkin"]')?.addEventListener('click', (e) => startOp(dm, e.target, 'checkin'));
-    body.querySelector('[data-op="claim"]')?.addEventListener('click', (e) => startOp(dm, e.target, 'claim'));
+    const checkin = body.querySelector('[data-op="checkin"]');
+    if (checkin instanceof HTMLButtonElement) checkin.addEventListener('click', () => startOp(dm, checkin, 'checkin'));
+    const claim = body.querySelector('[data-op="claim"]');
+    if (claim instanceof HTMLButtonElement) claim.addEventListener('click', () => startOp(dm, claim, 'claim'));
     const wf = body.querySelector('[data-wform]');
-    if (wf) {
-      wf.querySelector('[data-maxbtn]').addEventListener('click', () => { wf.amount.value = 'max'; wf.amount.dataset.max = '1'; });
-      wf.amount.addEventListener('input', () => { delete wf.amount.dataset.max; });
+    if (wf instanceof HTMLFormElement) {
+      const amountField = () => control(wf, 'amount', HTMLInputElement);
+      find(wf, '[data-maxbtn]', HTMLElement).addEventListener('click', () => { amountField().value = 'max'; amountField().dataset.max = '1'; });
+      amountField().addEventListener('input', () => { delete amountField().dataset.max; });
       wf.addEventListener('submit', (e) => { e.preventDefault(); startWithdraw(dm, wf); });
     }
     // Rafraîchit la fiche quand l'échéance (du bénéficiaire) arrive.
@@ -400,16 +472,18 @@ export function createDeadmanUI(root, { connection, getContext, onChanged }) {
     }
   }
 
-  async function startWithdraw(dm, wf) {
+  async function startWithdraw(dm: StoredDeadman, wf: HTMLFormElement): Promise<void> {
     if (busy) return;
-    wf.querySelectorAll('.field-error, [data-err]').forEach((x) => { x.hidden = true; });
+    all(wf, '.field-error, [data-err]', HTMLElement).forEach((x) => { x.hidden = true; });
     const c = ctx();
-    const btn = wf.querySelector('button[type="submit"]');
-    const max = wf.amount.dataset.max === '1';
+    const btn = find(wf, 'button[type="submit"]', HTMLButtonElement);
+    const amountField = control(wf, 'amount', HTMLInputElement);
+    const max = amountField.dataset.max === '1';
     let amount = 0n;
-    let to;
-    if (!max) { try { amount = parseKasAmount(wf.amount.value); } catch (ex) { fail('[data-err-amount]', ex.message); return; } }
-    try { to = await validateRecipient(wf.to.value, c.networkId); } catch (ex) { fail('[data-err-to]', ex.message); return; }
+    let to: string;
+    // parseKasAmount et validateRecipient ne lèvent que des SendError (message toujours présent).
+    if (!max) { try { amount = parseKasAmount(amountField.value); } catch (ex) { fail('[data-err-amount]', String(prop(ex, 'message'))); return; } }
+    try { to = await validateRecipient(control(wf, 'to', HTMLInputElement).value, c.networkId); } catch (ex) { fail('[data-err-to]', String(prop(ex, 'message'))); return; }
     if (to === dm.address) { fail('[data-err-to]', 'Pour renvoyer les fonds au contrat, utilisez « Je suis toujours là ».'); return; }
     busy = true; btn.disabled = true; btn.textContent = 'Préparation…';
     try {
@@ -418,39 +492,40 @@ export function createDeadmanUI(root, { connection, getContext, onChanged }) {
       renderOpReview(plan, 'owner');
     } catch (ex) {
       busy = false; btn.disabled = false; btn.textContent = 'Vérifier le retrait';
-      fail(ex instanceof SendError && ex.code === 'amount' ? '[data-err-amount]' : '[data-err]', ex?.message || String(ex));
+      fail(ex instanceof SendError && ex.code === 'amount' ? '[data-err-amount]' : '[data-err]', errorMessage(ex));
     }
   }
 
-  async function startOp(dm, btn, op) {
+  async function startOp(dm: StoredDeadman, btn: HTMLButtonElement, op: 'checkin' | 'claim'): Promise<void> {
     if (busy) return;
     const c = ctx();
     btn.disabled = true; const label = btn.textContent; btn.textContent = 'Préparation…';
     try {
       const args = { connection, dm, networkId: c.networkId, feeRate: await feeRate() };
-      const plan = op === 'claim' ? await planClaim({ ...args, destination: c.book.currentReceive.address }) : await planCheckin(args);
+      const plan = op === 'claim' ? await planClaim({ ...args, destination: bookOf(c).currentReceive.address }) : await planCheckin(args);
       renderOpReview(plan, op === 'claim' ? 'heir' : 'owner');
     } catch (ex) {
       btn.disabled = false; btn.textContent = label;
       const box = document.createElement('div');
       box.className = 'inline-error';
-      box.textContent = ex?.message || String(ex);
+      box.textContent = errorMessage(ex);
       btn.after(box);
     }
   }
 
-  function renderOpReview(plan, role, message) {
+  function renderOpReview(plan: DeadmanPlan<StoredDeadman>, role: DeadmanRole, message?: string): void {
     const u = unit();
     const c = ctx();
+    const book = bookOf(c);
     const per = inactivityText(plan.dm.inactivityDaa);
-    const mine = c.book.lookup(plan.destination);
+    const mine = book.lookup(plan.destination);
     const T = {
       checkin: { title: 'Signe de vie', head: 'Reste sous dead man switch', btn: 'Signer et confirmer', cls: 'btn-primary' },
       withdraw: { title: 'Confirmer le retrait', head: 'Le destinataire reçoit', btn: 'Signer et envoyer', cls: 'btn-primary' },
       claim: { title: 'Réclamer les fonds', head: 'Vous recevez', btn: 'Signer et réclamer', cls: 'btn-danger' },
     }[plan.op];
     const dest = plan.op === 'checkin' ? 'Vers le contrat lui-même'
-      : plan.op === 'claim' ? `Vers votre adresse de réception n° ${c.book.currentReceive.index}` : mine ? 'Vers votre propre adresse' : 'Vers';
+      : plan.op === 'claim' ? `Vers votre adresse de réception n° ${book.currentReceive.index}` : mine ? 'Vers votre propre adresse' : 'Vers';
     const hint = plan.op === 'checkin' ? `Après inclusion, l’échéance repart à ${escapeHtml(per)}.`
       : plan.op === 'claim' ? (plan.notYet > 0n ? `${formatKas(plan.notYet)} ${u} déposés plus récemment ne sont pas encore réclamables.` : 'Tous les fonds du contrat vous reviennent.')
         : plan.change > 0n ? `${formatKas(plan.change)} ${u} reviennent au contrat (échéance de ${escapeHtml(per)} pour ce montant).` : 'Les fonds sélectionnés quittent le contrat.';
@@ -478,21 +553,23 @@ export function createDeadmanUI(root, { connection, getContext, onChanged }) {
         <div class="inline-error" data-err ${message ? '' : 'hidden'}>${message ? escapeHtml(message) : ''}</div>
         <button class="btn ${T.cls} btn-block" type="submit">${T.btn}</button>
       </form>`, () => renderDetail(plan.dm));
-    const fm = body.querySelector('[data-form]');
-    fm.pw.focus();
+    const fm = find(body, '[data-form]', HTMLFormElement);
+    const pwField = () => control(fm, 'pw', HTMLInputElement);
+    pwField().focus();
     fm.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (busy) return;
-      const pw = fm.pw.value;
-      fm.pw.value = '';
+      const pw = pwField().value;
+      pwField().value = '';
       if (!pw) return;
-      const btn = fm.querySelector('button');
+      const btn = find(fm, 'button', HTMLButtonElement);
       busy = true; btn.disabled = true; btn.textContent = 'Signature et diffusion…';
       const cc = ctx();
       try {
-        const res = await executeWithWallet({ connection, plan, wallet: cc.wallet, book: cc.book, password: pw, role });
+        const res = await executeWithWallet({ connection, plan, wallet: walletOf(cc), book: bookOf(cc), password: pw, role });
         busy = false;
-        saveDeadman(cc.address, cc.networkId, { ...plan.dm, lastTxId: res.txid, lastOp: plan.op, ...(plan.op === 'checkin' ? { lastCheckin: Date.now() } : {}) });
+        const updated: StoredDeadman = { ...plan.dm, lastTxId: res.txid, lastOp: plan.op, ...(plan.op === 'checkin' ? { lastCheckin: Date.now() } : {}) };
+        saveDeadman(String(cc.address), cc.networkId, updated);
         onChanged?.({ deadmanOp: plan.op, txid: res.txid, plan });
         const done = { checkin: 'Signe de vie enregistré', withdraw: 'Retrait envoyé', claim: 'Fonds réclamés' }[plan.op];
         show('Opération envoyée', `
@@ -503,12 +580,12 @@ export function createDeadmanUI(root, { connection, getContext, onChanged }) {
             <div class="field"><span class="muted">Transaction</span><div class="address mono small">${escapeHtml(res.txid)}</div></div>
             <button class="btn btn-primary btn-block" data-close>Terminé</button>
           </section>`, close);
-        body.querySelector('[data-close]').addEventListener('click', close);
+        find(body, '[data-close]', HTMLElement).addEventListener('click', close);
       } catch (ex) {
         busy = false;
         if (ex instanceof WrongPasswordError) { renderOpReview(plan, role, 'Mot de passe incorrect. Rien n’a été signé.'); return; }
         if (ex instanceof SendError && ex.code === 'changed') { renderDetail(plan.dm); return; }
-        renderOpReview(plan, role, ex?.message || String(ex));
+        renderOpReview(plan, role, errorMessage(ex));
       }
     });
   }
@@ -520,7 +597,7 @@ export function createDeadmanUI(root, { connection, getContext, onChanged }) {
       el.hidden = false;
       renderCreate();
     },
-    openDetail(dm) {
+    openDetail(dm: StoredDeadman) {
       if (!el.hidden) return;
       el.hidden = false;
       renderDetail(dm);
@@ -528,7 +605,7 @@ export function createDeadmanUI(root, { connection, getContext, onChanged }) {
   };
 }
 
-function flowHtml(per = 'période') {
+function flowHtml(per = 'période'): string {
   return `
     <div class="vault-flow" aria-hidden="true">
       <span class="vf-step">⏳<small>Sous contrat</small></span>
@@ -540,10 +617,10 @@ function flowHtml(per = 'période') {
     </div>`;
 }
 
-function backupFilename(dm) {
+function backupFilename(dm: DeadmanRef): string {
   return `kcovenants-deadman-${dm.address.split(':')[1].slice(0, 10)}.json`;
 }
 
-function bindBackup(root, dm, networkId) {
+function bindBackup(root: ParentNode, dm: DeadmanRef, networkId: string): void {
   bindBackupActions(root, { json: () => backupJson(dm, networkId), filename: backupFilename(dm), label: 'dead man switch' });
 }

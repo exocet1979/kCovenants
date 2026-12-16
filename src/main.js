@@ -15,7 +15,7 @@ import { AddressBook, clearAddressBook } from './wallet/addresses.ts';
 import { createAddressesScreen } from './ui/addresses.ts';
 import { createTimeLockUI, relative } from './ui/timelock.ts';
 import { listLocks, listVaults, listLimits, listWhitelists, listDeadmen } from './covenants/registry.ts';
-import { createDeadmanUI, deadmanStatusText } from './ui/deadman.js';
+import { createDeadmanUI, deadmanStatusText } from './ui/deadman.ts';
 import { deadmanState } from './covenants/deadman.ts';
 import { createWhitelistUI } from './ui/whitelist.ts';
 import { whitelistState } from './covenants/whitelist.ts';

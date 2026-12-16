@@ -110,7 +110,17 @@ export async function newDeadmanParams(wallet: TimeLockWallet, { heirAddress, pe
   return p;
 }
 
-export function deadmanRecord<X extends object = object>(p: DeadmanParams, built: Pick<CompiledProgram, 'address'>, extra?: X) {
+/** Fiche d'un dead man switch enregistrée localement (données publiques uniquement). */
+export interface DeadmanRecord extends DeadmanRef {
+  readonly kind: string;
+  readonly version: number;
+  readonly createdAt: number;
+}
+
+/** Fiche enregistrée localement, complétée par `extra`. */
+export function deadmanRecord(p: DeadmanParams, built: Pick<CompiledProgram, 'address'>): DeadmanRecord;
+export function deadmanRecord<X extends object>(p: DeadmanParams, built: Pick<CompiledProgram, 'address'>, extra: X): DeadmanRecord & X;
+export function deadmanRecord(p: DeadmanParams, built: Pick<CompiledProgram, 'address'>, extra?: object): DeadmanRecord {
   return {
     kind: 'deadman',
     address: built.address,
