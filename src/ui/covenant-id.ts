@@ -3,10 +3,15 @@
 import { escapeHtml } from './status.ts';
 import { versionOf, lineagesOf, CID_VERSION } from '../covenants/kip20.ts';
 
-const short = (id) => `${id.slice(0, 10)}…${id.slice(-6)}`;
+/** Fiche de covenant enregistrée : Covenant ID posé au dépôt (version 2). */
+export interface CovenantIdRecord {
+  readonly covenantId?: string | null;
+}
+
+const short = (id: string): string => `${id.slice(0, 10)}…${id.slice(-6)}`;
 
 /** Lignes <dt>/<dd> « Contrat » + « Covenant ID » d'une fiche, à partir des UTXO actuelles du contrat. */
-export function covenantIdRows(record, entries) {
+export function covenantIdRows(record: CovenantIdRecord, entries: Iterable<unknown> | null): string {
   if (versionOf(record) !== CID_VERSION) {
     return '<dt>Contrat</dt><dd>Version 1 · sans Covenant ID</dd>';
   }
@@ -25,7 +30,7 @@ export function covenantIdRows(record, entries) {
 }
 
 /** Ligne du récapitulatif de création : le Covenant ID que créera la transaction de dépôt. */
-export function genesisRow(plan) {
+export function genesisRow(plan: CovenantIdRecord | null | undefined): string {
   if (!plan?.covenantId) return '';
   return `<dt>Covenant ID</dt><dd class="mono small" title="${escapeHtml(plan.covenantId)}">${escapeHtml(short(plan.covenantId))}</dd>`;
 }
@@ -36,7 +41,7 @@ export const GENESIS_HINT = '<p class="hint">Le dépôt crée un <strong>Covenan
   + 'restent protégés par les mêmes règles, mais sans Covenant ID.</p>';
 
 /** Ligne de l'écran « créé » : le Covenant ID effectivement créé. */
-export function doneRow(res) {
+export function doneRow(res: CovenantIdRecord | null | undefined): string {
   if (!res?.covenantId) return '';
   return `<div class="field"><span class="muted">Covenant ID</span><div class="address mono small">${escapeHtml(res.covenantId)}</div></div>`;
 }

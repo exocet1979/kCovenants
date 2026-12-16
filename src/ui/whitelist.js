@@ -10,7 +10,7 @@ import {
 } from '../covenants/whitelist.ts';
 import { saveWhitelist, removeWhitelist } from '../covenants/registry.ts';
 import { shortAddr } from './vault.js';
-import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.js';
+import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.ts';
 import { escapeHtml } from './status.ts';
 import { backupActionsHtml, bindBackupActions } from './backup-file.js';
 

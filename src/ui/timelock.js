@@ -7,7 +7,7 @@ import {
   buildTimeLock, prepareUnlock, executeUnlock, backupJson, networkTime, TIMELOCK_SOURCE, sourceOf,
 } from '../covenants/timelock.ts';
 import { saveLock, removeLock } from '../covenants/registry.ts';
-import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.js';
+import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.ts';
 import { escapeHtml } from './status.ts';
 
 const PRESETS = [
