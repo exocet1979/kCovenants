@@ -3,7 +3,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import * as T from '../src/covenants/timelock.js';
+import * as T from '../src/covenants/timelock.ts';
 import { SendError } from '../src/wallet/send.ts';
 import { WrongPasswordError } from '../src/wallet/vault-crypto.ts';
 import { verifySigScript } from '../src/covenants/kcc1.ts';

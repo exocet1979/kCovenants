@@ -294,7 +294,7 @@ export interface SendConnection {
 export type SendBook = Pick<AddressBook, 'changeAddress' | 'trackedAddresses' | 'lookup'>;
 
 /** Client RPC de la connexion. isReady (vérifié avant) implique sa présence (NodeConnection.isReady). */
-function rpcOf(connection: SendConnection): RpcClient {
+export function rpcOf(connection: SendConnection): RpcClient {
   const rpc = connection.rpc;
   if (!rpc) throw new TypeError('Client RPC absent.');
   return rpc;

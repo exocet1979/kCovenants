@@ -27,7 +27,7 @@ import { continuationProgram, bytesToHex as hex } from './kcc1.ts';
 import { CONTRACT_SPECS } from './specs.ts';
 import { withKeys } from '../wallet/wallet.ts';
 import { SendError } from '../wallet/send.ts';
-import { ownerPubkeyHex, OWNER } from './timelock.js';
+import { ownerPubkeyHex, OWNER } from './timelock.ts';
 
 // Fins de ligne normalisées : le source est identique quel que soit le poste de build (Git convertit CRLF/LF).
 export const VAULT_SOURCES = Object.freeze({ 1: source.replace(/\r\n/g, '\n'), 2: sourceCid.replace(/\r\n/g, '\n') });

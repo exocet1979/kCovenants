@@ -19,7 +19,7 @@ import { CONTRACT_SPECS } from './specs.ts';
 import { withKeys } from '../wallet/wallet.ts';
 import { SendError, validateRecipient } from '../wallet/send.ts';
 import { formatKas, unitFor } from '../wallet/balance.ts';
-import { ownerPubkeyHex, OWNER } from './timelock.js';
+import { ownerPubkeyHex, OWNER } from './timelock.ts';
 import { pubkeyFromAddress, rawSignature, COMPILER } from './vault.js';
 
 // Fins de ligne normalisées : le source est identique quel que soit le poste de build (Git convertit CRLF/LF).
