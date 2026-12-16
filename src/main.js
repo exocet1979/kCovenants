@@ -12,7 +12,7 @@ import { loadSettings, saveSettings } from './settings.ts';
 import { loadWallet, deleteWallet, listWallets, setActiveWallet } from './wallet/wallet.ts';
 import { createWalletsScreen } from './ui/wallets.js';
 import { AddressBook, clearAddressBook } from './wallet/addresses.ts';
-import { createAddressesScreen } from './ui/addresses.js';
+import { createAddressesScreen } from './ui/addresses.ts';
 import { createTimeLockUI, relative } from './ui/timelock.js';
 import { listLocks, listVaults, listLimits, listWhitelists, listDeadmen } from './covenants/registry.ts';
 import { createDeadmanUI, deadmanStatusText } from './ui/deadman.js';

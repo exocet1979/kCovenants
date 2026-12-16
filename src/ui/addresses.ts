@@ -3,8 +3,29 @@
 import { escapeHtml } from './status.ts';
 import { formatKas, unitFor } from '../wallet/balance.ts';
 import { GAP_LIMIT } from '../wallet/addresses.ts';
+import type { AddressBook, AddressBranch, AddressEntry } from '../wallet/addresses.ts';
+import type { BalanceTracker } from '../wallet/balance.ts';
+import { el as find } from './dom.ts';
+import type { ElementClass } from './dom.ts';
+import { errorMessage } from '../util/json.ts';
 
-export function createAddressesScreen(root, { onDiscover, onNewAddress }) {
+/** Données de l'écran : carnet d'adresses, soldes par adresse, réseau. */
+export interface AddressesContext {
+  book: Pick<AddressBook, 'currentReceive' | 'changeAddress' | 'discovering' | 'canNewReceive' | 'tracked'>;
+  balance: Pick<BalanceTracker, 'state'>;
+  networkId: string;
+}
+
+export interface AddressesScreen {
+  open(c: AddressesContext): void;
+  refresh(): void;
+}
+
+export function createAddressesScreen(root: HTMLElement, { onDiscover, onNewAddress }: {
+  /** Dernières adresses utilisées par branche, ou null si une recherche est déjà en cours. */
+  onDiscover: () => Promise<Record<AddressBranch, number> | null>;
+  onNewAddress: () => Promise<Pick<AddressEntry, 'index'>>;
+}): AddressesScreen {
   const el = document.createElement('div');
   el.className = 'sheet';
   el.hidden = true;
@@ -33,8 +54,10 @@ export function createAddressesScreen(root, { onDiscover, onNewAddress }) {
     </div>
   `;
   root.appendChild(el);
-  const $ = (s) => el.querySelector(s);
-  let ctx = null; // { book, balance, networkId }
+  function $(s: string): HTMLElement;
+  function $<T extends Element>(s: string, type: ElementClass<T>): T;
+  function $(s: string, type: ElementClass<Element> = HTMLElement): Element { return find(el, s, type); }
+  let ctx: AddressesContext | null = null; // { book, balance, networkId }
 
   const close = () => { el.hidden = true; };
   $('[data-close]').addEventListener('click', close);
@@ -49,7 +72,7 @@ export function createAddressesScreen(root, { onDiscover, onNewAddress }) {
         ? `Recherche terminée : dernière adresse utilisée réception n° ${found.receive < 0 ? '—' : found.receive}, rendu n° ${found.change < 0 ? '—' : found.change}.`
         : 'Une recherche est déjà en cours.';
     } catch (ex) {
-      st.textContent = `Recherche impossible : ${ex?.message || ex}`;
+      st.textContent = `Recherche impossible : ${errorMessage(ex)}`;
     }
     render();
   });
@@ -59,20 +82,20 @@ export function createAddressesScreen(root, { onDiscover, onNewAddress }) {
       const e = await onNewAddress();
       st.textContent = `Nouvelle adresse de réception n° ${e.index} créée.`;
     } catch (ex) {
-      st.textContent = ex?.message || String(ex);
+      st.textContent = errorMessage(ex);
     }
     render();
   });
 
-  function render() {
+  function render(): void {
     if (!ctx || el.hidden) return;
     const { book, balance, networkId } = ctx;
     const by = balance.state.byAddress ?? new Map();
     const u = unitFor(networkId);
     const cur = book.currentReceive.address;
     const chg = book.changeAddress.address;
-    $('[data-discover]').disabled = book.discovering;
-    $('[data-new]').disabled = !book.canNewReceive;
+    $('[data-discover]', HTMLButtonElement).disabled = book.discovering;
+    $('[data-new]', HTMLButtonElement).disabled = !book.canNewReceive;
     const rows = book.tracked().map((e) => {
       const b = by.get(e.address);
       const tags = [
@@ -86,25 +109,28 @@ export function createAddressesScreen(root, { onDiscover, onNewAddress }) {
             <div class="mono small muted" title="${escapeHtml(e.address)}">${escapeHtml(shortAddr(e.address))}</div>
           </div>
           <div class="addr-side">
-            <span class="${b > 0n ? '' : 'muted'}">${b == null ? '—' : `${formatKas(b)} ${u}`}</span>
+            <span class="${b !== undefined && b > 0n ? '' : 'muted'}">${b == null ? '—' : `${formatKas(b)} ${u}`}</span>
             <button class="btn btn-ghost btn-sm" data-copy="${escapeHtml(e.address)}">Copier</button>
           </div>
         </div>`;
     });
     $('[data-list]').innerHTML = rows.join('');
-    $('[data-list]').querySelectorAll('[data-copy]').forEach((btn) => btn.addEventListener('click', async () => {
-      try { await navigator.clipboard.writeText(btn.dataset.copy); btn.textContent = 'Copiée ✓'; } catch { btn.textContent = 'Échec'; }
-      setTimeout(() => { btn.textContent = 'Copier'; }, 1500);
-    }));
+    $('[data-list]').querySelectorAll('[data-copy]').forEach((btn) => {
+      if (!(btn instanceof HTMLElement)) return;
+      btn.addEventListener('click', async () => {
+        try { await navigator.clipboard.writeText(String(btn.dataset.copy)); btn.textContent = 'Copiée ✓'; } catch { btn.textContent = 'Échec'; }
+        setTimeout(() => { btn.textContent = 'Copier'; }, 1500);
+      });
+    });
   }
 
   return {
-    open(c) { ctx = c; el.hidden = false; $('[data-status]').textContent = ''; render(); },
+    open(c: AddressesContext) { ctx = c; el.hidden = false; $('[data-status]').textContent = ''; render(); },
     refresh: render,
   };
 }
 
-function shortAddr(a) {
+function shortAddr(a: string): string {
   const [p, b] = a.split(':');
   return `${p}:${b.slice(0, 10)}…${b.slice(-8)}`;
 }
