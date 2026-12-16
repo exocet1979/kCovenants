@@ -6,7 +6,7 @@
 // adresses qui ont encore des pages), pour que l'ordre chronologique reste exact. « Voir plus » charge la
 // page suivante des adresses situées sur cette frontière.
 
-import { fetchTransactionsPage, summarizeTx } from './indexer.js';
+import { fetchTransactionsPage, summarizeTx } from './indexer.ts';
 import { localEntries } from './local.js';
 
 const PAGE = 20;

@@ -10,7 +10,7 @@
 // (GAP_LIMIT adresses consécutives inutilisées), comme les autres wallets HD.
 
 import { loadKaspa } from '../node/kaspa.ts';
-import { fetchActive } from '../history/indexer.js';
+import { fetchActive } from '../history/indexer.ts';
 
 export const GAP_LIMIT = 20;
 const KEY = 'kc.addrbook.v1';

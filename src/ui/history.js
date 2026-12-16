@@ -1,6 +1,6 @@
 // Liste des transactions (carte de l'accueil) + fiche détaillée.
 import { formatKas, unitFor } from '../wallet/balance.ts';
-import { explorerTxUrl, indexerHost } from '../history/indexer.js';
+import { explorerTxUrl, indexerHost } from '../history/indexer.ts';
 import { escapeHtml } from './status.ts';
 
 const ICON = {
