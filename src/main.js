@@ -7,7 +7,7 @@ import { createImportFlow } from './ui/import-wallet.js';
 import { createReceiveScreen } from './ui/receive.ts';
 import { createMenu } from './ui/menu.ts';
 import { initTheme } from './ui/theme.ts';
-import { createSendScreen } from './ui/send.js';
+import { createSendScreen } from './ui/send.ts';
 import { loadSettings, saveSettings } from './settings.ts';
 import { loadWallet, deleteWallet, listWallets, setActiveWallet } from './wallet/wallet.ts';
 import { createWalletsScreen } from './ui/wallets.js';

@@ -3,8 +3,37 @@ import { prepareSend, executeSend, getFeeTiers, SendError } from '../wallet/send
 import { WrongPasswordError } from '../wallet/vault-crypto.ts';
 import { formatKas, unitFor } from '../wallet/balance.ts';
 import { escapeHtml } from './status.ts';
+import { rpcOf } from '../wallet/send.ts';
+import type { FeeTier, PreparedSend, SendBook, SendConnection, SendResult } from '../wallet/send.ts';
+import { el as find, control } from './dom.ts';
+import { errorMessage, isArray, prop } from '../util/json.ts';
 
-export function createSendScreen(root, { connection, onSent }) {
+/** Plan confirmé à l'écran : le plan estimé et le palier de frais choisi. */
+export type ReviewedSend = PreparedSend & { tier: FeeTier };
+
+/** Contexte d'ouverture : carnet d'adresses, réseau, solde affiché. */
+interface SendContext {
+  book: SendBook;
+  networkId: string;
+  balance: bigint;
+}
+
+/** Dernière saisie, conservée pour revenir en arrière. */
+interface SendDraft {
+  to: string;
+  amount: string;
+  max: boolean;
+  tier: string | undefined;
+}
+
+export interface SendScreen {
+  open(args: { book: SendBook; networkId: string; balance: bigint | null | undefined }): void;
+}
+
+export function createSendScreen(root: HTMLElement, { connection, onSent }: {
+  connection: SendConnection;
+  onSent?: (res: SendResult, plan: ReviewedSend) => unknown;
+}): SendScreen {
   const el = document.createElement('div');
   el.className = 'sheet';
   el.hidden = true;
@@ -23,33 +52,36 @@ export function createSendScreen(root, { connection, onSent }) {
     </div>
   `;
   root.appendChild(el);
-  const body = el.querySelector('[data-body]');
-  const title = el.querySelector('[data-title]');
+  const body = find(el, '[data-body]', HTMLElement);
+  const title = find(el, '[data-title]', HTMLElement);
 
-  let ctx = null;   // { book, networkId, balance }
-  let form = null;  // dernière saisie, conservée pour revenir en arrière
-  let plan = null;
-  let tiers = [];
-  let step = 'form';
+  let ctx: SendContext | null = null;   // { book, networkId, balance }
+  let form: SendDraft | null = null;  // dernière saisie, conservée pour revenir en arrière
+  let plan: ReviewedSend | null = null;
+  let tiers: FeeTier[] = [];
+  let step: 'form' | 'review' | 'done' = 'form';
   let busy = false;
 
-  const unit = () => unitFor(ctx.networkId);
+  // ctx est posé par open() et plan par l'estimation, avant tout rendu qui les lit.
+  const cur = (): SendContext => { if (!ctx) throw new TypeError("Cannot read properties of null (reading 'networkId')"); return ctx; };
+  const planOf = (): ReviewedSend => { if (!plan) throw new TypeError("Cannot read properties of null (reading 'received')"); return plan; };
+  const unit = () => unitFor(cur().networkId);
   const close = () => { if (busy) return; el.hidden = true; plan = null; body.innerHTML = ''; };
 
-  el.querySelector('[data-back]').addEventListener('click', () => {
+  find(el, '[data-back]', HTMLElement).addEventListener('click', () => {
     if (busy) return;
     if (step === 'review') renderForm(); else close();
   });
 
   // --- Saisie ---------------------------------------------------------------
-  function renderForm(message) {
+  function renderForm(message?: string): void {
     step = 'form';
     plan = null;
     title.textContent = 'Envoyer';
     const f = form || { to: '', amount: '', max: false, tier: 'normal' };
     body.innerHTML = `
       <form class="card form" data-form autocomplete="off" novalidate>
-        <div class="avail">Disponible : <strong>${formatKas(ctx.balance)} ${unit()}</strong></div>
+        <div class="avail">Disponible : <strong>${formatKas(cur().balance)} ${unit()}</strong></div>
         <label class="field">
           <span>Adresse du destinataire</span>
           <textarea name="to" rows="2" spellcheck="false" autocapitalize="off" placeholder="${unit() === 'TKAS' ? 'kaspatest:' : 'kaspa:'}…">${escapeHtml(f.to)}</textarea>
@@ -72,9 +104,10 @@ export function createSendScreen(root, { connection, onSent }) {
         <button class="btn btn-primary btn-block" type="submit">Vérifier l’envoi</button>
       </form>
     `;
-    const fm = body.querySelector('[data-form]');
-    const err = body.querySelector('[data-err]');
-    const maxBtn = body.querySelector('[data-max]');
+    const fm = find(body, '[data-form]', HTMLFormElement);
+    const err = find(body, '[data-err]', HTMLElement);
+    const maxBtn = find(body, '[data-max]', HTMLElement);
+    const amountField = (): HTMLInputElement => control(fm, 'amount', HTMLInputElement);
     let max = f.max;
 
     if (message) { err.hidden = false; err.textContent = message; }
@@ -82,9 +115,9 @@ export function createSendScreen(root, { connection, onSent }) {
     maxBtn.addEventListener('click', () => {
       max = !max;
       maxBtn.setAttribute('aria-pressed', String(max));
-      fm.amount.disabled = max;
-      if (max) fm.amount.value = '';
-      body.querySelector('[data-max-hint]').hidden = !max;
+      amountField().disabled = max;
+      if (max) amountField().value = '';
+      find(body, '[data-max-hint]', HTMLElement).hidden = !max;
     });
 
     renderTiers(f.tier);
@@ -92,23 +125,25 @@ export function createSendScreen(root, { connection, onSent }) {
     fm.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (busy) return;
-      const tierId = fm.querySelector('input[name="tier"]:checked')?.value;
+      const checked = fm.querySelector('input[name="tier"]:checked');
+      const tierId = checked instanceof HTMLInputElement ? checked.value : undefined;
       const tier = tiers.find((t) => t.id === tierId);
-      form = { to: fm.to.value.trim(), amount: fm.amount.value, max, tier: tierId };
-      body.querySelectorAll('.field-error').forEach((x) => { x.hidden = true; });
+      const draft: SendDraft = { to: control(fm, 'to', HTMLTextAreaElement).value.trim(), amount: amountField().value, max, tier: tierId };
+      form = draft;
+      body.querySelectorAll('.field-error').forEach((x) => { if (x instanceof HTMLElement) x.hidden = true; });
       err.hidden = true;
       if (!tier) { err.hidden = false; err.textContent = 'Frais indisponibles : vérifiez la connexion au nœud.'; return; }
 
-      const btn = fm.querySelector('button[type="submit"]');
+      const btn = find(fm, 'button[type="submit"]', HTMLButtonElement);
       busy = true;
       btn.disabled = true;
       btn.textContent = 'Estimation…';
       try {
-        plan = await prepareSend({
-          connection, book: ctx.book, to: form.to, amount: form.amount, max,
-          feeRate: tier.feeRate, networkId: ctx.networkId,
+        const prepared = await prepareSend({
+          connection, book: cur().book, to: draft.to, amount: draft.amount, max,
+          feeRate: tier.feeRate, networkId: cur().networkId,
         });
-        plan.tier = tier;
+        plan = Object.assign(prepared, { tier }); // plan.tier = tier
         busy = false;
         renderReview();
       } catch (ex) {
@@ -116,17 +151,18 @@ export function createSendScreen(root, { connection, onSent }) {
         btn.disabled = false;
         btn.textContent = 'Vérifier l’envoi';
         const target = ex instanceof SendError && ex.code ? body.querySelector(`[data-err-${ex.code}]`) : null;
-        (target || err).hidden = false;
-        (target || err).textContent = ex?.message || String(ex);
+        const shown = target instanceof HTMLElement ? target : err; // target || err
+        shown.hidden = false;
+        shown.textContent = errorMessage(ex);
       }
     });
   }
 
-  async function renderTiers(selected) {
-    const box = body.querySelector('[data-tiers]');
+  async function renderTiers(selected: string | undefined): Promise<void> {
+    const box = find(body, '[data-tiers]', HTMLElement);
     try {
       if (!connection.isReady) throw new Error('offline');
-      tiers = await getFeeTiers(connection.rpc);
+      tiers = await getFeeTiers(rpcOf(connection));
     } catch {
       tiers = [];
       if (box.isConnected) box.innerHTML = '<small class="field-error">Frais indisponibles : aucun nœud connecté.</small>';
@@ -141,10 +177,11 @@ export function createSendScreen(root, { connection, onSent }) {
   }
 
   // --- Récapitulatif + mot de passe ------------------------------------------
-  function renderReview(message) {
+  function renderReview(message?: string): void {
     step = 'review';
     title.textContent = 'Confirmer l’envoi';
     const u = unit();
+    const plan = planOf();
     body.innerHTML = `
       <section class="card review">
         <div class="review-amount">
@@ -176,21 +213,22 @@ export function createSendScreen(root, { connection, onSent }) {
         <button class="btn btn-primary btn-block" type="submit">Signer et envoyer</button>
       </form>
     `;
-    const fm = body.querySelector('[data-form]');
-    const err = body.querySelector('[data-err]');
-    fm.pw.focus();
+    const fm = find(body, '[data-form]', HTMLFormElement);
+    const err = find(body, '[data-err]', HTMLElement);
+    const pwField = (): HTMLInputElement => control(fm, 'pw', HTMLInputElement);
+    pwField().focus();
     fm.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (busy) return;
-      const pw = fm.pw.value;
-      fm.pw.value = '';
+      const pw = pwField().value;
+      pwField().value = '';
       if (!pw) return;
-      const btn = fm.querySelector('button');
+      const btn = find(fm, 'button', HTMLButtonElement);
       busy = true;
       btn.disabled = true;
       btn.textContent = 'Signature et diffusion…';
       try {
-        const res = await executeSend({ connection, book: ctx.book, plan, password: pw });
+        const res = await executeSend({ connection, book: cur().book, plan, password: pw });
         busy = false;
         renderDone(res);
         onSent?.(res, plan);
@@ -201,23 +239,23 @@ export function createSendScreen(root, { connection, onSent }) {
           btn.textContent = 'Signer et envoyer';
           err.hidden = false;
           err.textContent = 'Mot de passe incorrect. Rien n’a été signé.';
-          fm.pw.focus();
+          pwField().focus();
         } else if (ex instanceof SendError && ex.code === 'changed') {
           renderForm(ex.message);
-        } else if (ex?.txids?.length) {
-          renderDone({ txids: ex.txids, finalTxId: null }, ex.message);
+        } else if (txidsOf(ex)?.length) {
+          renderDone({ txids: txidsOf(ex) ?? [], finalTxId: null }, String(prop(ex, 'message')));
         } else {
           btn.disabled = false;
           btn.textContent = 'Signer et envoyer';
           err.hidden = false;
-          err.textContent = `${ex?.message || ex} Rien n’a été envoyé.`;
+          err.textContent = `${errorMessage(ex)} Rien n’a été envoyé.`;
         }
       }
     });
   }
 
   // --- Résultat -------------------------------------------------------------
-  function renderDone({ txids, finalTxId }, warning) {
+  function renderDone({ txids, finalTxId }: { txids: readonly unknown[]; finalTxId: string | null }, warning?: string): void {
     step = 'done';
     title.textContent = warning ? 'Envoi partiel' : 'Envoyé';
     const u = unit();
@@ -226,7 +264,7 @@ export function createSendScreen(root, { connection, onSent }) {
         <div class="done-icon" aria-hidden="true">
           <svg viewBox="0 0 24 24"><path d="${warning ? 'M12 8v5M12 16.5v.5' : 'm6 12 4 4 8-8'}"/></svg>
         </div>
-        <strong>${warning ? 'Une partie seulement a été diffusée' : `${formatKas(plan.received)} ${u} envoyés`}</strong>
+        <strong>${warning ? 'Une partie seulement a été diffusée' : `${formatKas(planOf().received)} ${u} envoyés`}</strong>
         <p class="muted">${warning ? escapeHtml(warning) : 'Transaction acceptée par le nœud. Le solde se mettra à jour dès son inclusion dans le DAG.'}</p>
         <div class="field">
           <span class="muted">${txids.length > 1 ? 'Identifiants de transaction' : 'Identifiant de transaction'}</span>
@@ -236,14 +274,15 @@ export function createSendScreen(root, { connection, onSent }) {
         <button class="btn btn-primary btn-block" data-close>Terminer</button>
       </section>
     `;
-    body.querySelector('[data-copy]').addEventListener('click', async (e) => {
-      try { await navigator.clipboard.writeText(finalTxId || txids.join('\n')); e.target.textContent = 'Copié ✓'; } catch { /* ignore */ }
+    const copy = find(body, '[data-copy]', HTMLElement); // e.target : le bouton (texte seul)
+    copy.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(finalTxId || txids.join('\n')); copy.textContent = 'Copié ✓'; } catch { /* ignore */ }
     });
-    body.querySelector('[data-close]').addEventListener('click', () => { form = null; close(); });
+    find(body, '[data-close]', HTMLElement).addEventListener('click', () => { form = null; close(); });
   }
 
   return {
-    open({ book, networkId, balance }) {
+    open({ book, networkId, balance }: { book: SendBook; networkId: string; balance: bigint | null | undefined }) {
       if (!el.hidden) return;
       ctx = { book, networkId, balance: balance ?? 0n };
       form = null;
@@ -253,7 +292,13 @@ export function createSendScreen(root, { connection, onSent }) {
   };
 }
 
-function formatSeconds(s) {
+/** `ex?.txids` : transactions déjà diffusées d'un envoi partiel. */
+function txidsOf(ex: unknown): readonly unknown[] | undefined {
+  const t = prop(ex, 'txids');
+  return isArray(t) ? t : undefined;
+}
+
+function formatSeconds(s: number | null | undefined): string {
   if (s == null) return '';
   if (s < 1) return '< 1 s';
   if (s < 60) return `~${Math.round(s)} s`;
@@ -261,13 +306,13 @@ function formatSeconds(s) {
   return `~${Math.round(s / 3600)} h`;
 }
 
-function shortAddr(a) {
+function shortAddr(a: string): string {
   const [p, b] = a.split(':');
   return `${p}:${b.slice(0, 8)}…${b.slice(-8)}`;
 }
 
 /** Met en évidence le début et la fin de l'adresse, les parties le plus souvent vérifiées. */
-function highlightAddress(a) {
+function highlightAddress(a: string): string {
   const [p, b] = a.split(':');
   const head = b.slice(0, 8);
   const tail = b.slice(-8);
