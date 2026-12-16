@@ -14,7 +14,7 @@ import { loadSilver } from './silver.ts';
 import { verifyProgram, verifySigScript, bytesToHex } from './kcc1.ts';
 import { schemeOf, checkAuthorityValue } from './kcc2.ts';
 import { SendError } from '../wallet/send.js';
-import { CID_VERSION } from './kip20.js';
+import { CID_VERSION } from './kip20.ts';
 
 export const COMPILER = 'kaspanet/silverscript@7eb04634bfbae5350c1808efc7e34c4efa7f93af';
 export const SIG_LEN = 65; // KCC-1 `sig` : 64 octets Schnorr + 1 octet de sighash

@@ -12,7 +12,7 @@
 import { loadKaspa } from '../node/kaspa.ts';
 import { withKeys } from './wallet.ts';
 import { SOMPI_PER_KAS } from './balance.ts';
-import { buildGenesis } from '../covenants/kip20.js';
+import { buildGenesis } from '../covenants/kip20.ts';
 
 export class SendError extends Error {
   constructor(message, code) { super(message); this.name = 'SendError'; this.code = code; }

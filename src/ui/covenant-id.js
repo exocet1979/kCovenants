@@ -1,7 +1,7 @@
 // Affichage du Covenant ID (KIP-20) dans les fiches et récapitulatifs de covenants. Données publiques uniquement.
 
 import { escapeHtml } from './status.ts';
-import { versionOf, lineagesOf, CID_VERSION } from '../covenants/kip20.js';
+import { versionOf, lineagesOf, CID_VERSION } from '../covenants/kip20.ts';
 
 const short = (id) => `${id.slice(0, 10)}…${id.slice(-6)}`;
 

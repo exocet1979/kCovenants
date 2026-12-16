@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   covenantIdOf, lineagesOf, versionOf, computeMass, covenantTx, estimateCovenantFee, continuationOf, buildGenesis, txMass,
   CID_VERSION, LATEST_VERSION, P2PK_BUDGET, GRAMS_PER_BUDGET, MAX_GENESIS_INPUTS,
-} from '../src/covenants/kip20.js';
+} from '../src/covenants/kip20.ts';
 import { NETWORK, GOLDEN } from './helpers/fixtures.ts';
 import { utxo } from './helpers/wallet-env.ts';
 
