@@ -100,7 +100,18 @@ export async function newLimitParams(wallet: TimeLockWallet, { recoveryAddress, 
   return p;
 }
 
-export function limitRecord<X extends object = object>(p: LimitParams, built: Pick<CompiledProgram, 'address'>, extra?: X) {
+/** Fiche d'une limite enregistrée localement (données publiques uniquement). */
+export interface LimitRecord extends LimitRef {
+  readonly kind: string;
+  readonly maxPerPeriod: string;
+  readonly version: number;
+  readonly createdAt: number;
+}
+
+/** Fiche enregistrée localement, complétée par `extra`. */
+export function limitRecord(p: LimitParams, built: Pick<CompiledProgram, 'address'>): LimitRecord;
+export function limitRecord<X extends object>(p: LimitParams, built: Pick<CompiledProgram, 'address'>, extra: X): LimitRecord & X;
+export function limitRecord(p: LimitParams, built: Pick<CompiledProgram, 'address'>, extra?: object): LimitRecord {
   return {
     kind: 'limit',
     address: built.address,
