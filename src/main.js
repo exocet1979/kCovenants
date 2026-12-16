@@ -28,7 +28,7 @@ import { formatKas, unitFor } from './wallet/balance.ts';
 import { BalanceTracker } from './wallet/balance.ts';
 import { PriceFeed } from './wallet/price.js';
 import { HistoryService } from './history/history.js';
-import { recordSend } from './history/local.js';
+import { recordSend } from './history/local.ts';
 import { indexerHost } from './history/indexer.ts';
 import { mountHistory } from './ui/history.js';
 

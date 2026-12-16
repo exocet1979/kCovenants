@@ -2,7 +2,7 @@
 // (fetch simulé), frontière chronologique, « Voir plus », envois en attente, erreurs, stockage corrompu.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { recordSend, localEntries, clearLocalHistory } from '../src/history/local.js';
+import { recordSend, localEntries, clearLocalHistory } from '../src/history/local.ts';
 import { HistoryService } from '../src/history/history.js';
 import { resetStorage } from './helpers/fixtures.ts';
 

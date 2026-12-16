@@ -7,7 +7,7 @@
 // page suivante des adresses situées sur cette frontière.
 
 import { fetchTransactionsPage, summarizeTx } from './indexer.ts';
-import { localEntries } from './local.js';
+import { localEntries } from './local.ts';
 
 const PAGE = 20;
 const PENDING_WINDOW_MS = 24 * 3600 * 1000; // un envoi local non indexé est affiché « en attente » pendant 24 h
