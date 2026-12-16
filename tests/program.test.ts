@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   compileProgram, entrySigScript, placeholderSigScript, programAbi, sourceVersion, checkImportedAbi, programOf, COMPILER, SIG_LEN,
-} from '../src/covenants/program.js';
+} from '../src/covenants/program.ts';
 import { CONTRACT_SPECS } from '../src/covenants/specs.ts';
 import { SendError } from '../src/wallet/send.ts';
 import { NETWORK } from './helpers/fixtures.ts';

@@ -15,14 +15,17 @@ import { verifyProgram, verifySigScript, bytesToHex } from './kcc1.ts';
 import { schemeOf, checkAuthorityValue } from './kcc2.ts';
 import { SendError } from '../wallet/send.ts';
 import { CID_VERSION } from './kip20.ts';
+import type { StateValue, VerifiedProgram } from './kcc1.ts';
+import type { ContractSpec, ImmutableDecl } from './specs.ts';
+import { prop } from '../util/json.ts';
 
 export const COMPILER = 'kaspanet/silverscript@7eb04634bfbae5350c1808efc7e34c4efa7f93af';
 export const SIG_LEN = 65; // KCC-1 `sig` : 64 octets Schnorr + 1 octet de sighash
 
-const verified = new Map(); // artefact JSON -> programme vérifié (l'artefact est déterministe pour des paramètres donnés)
+const verified = new Map<string, VerifiedProgram>(); // artefact JSON -> programme vérifié (l'artefact est déterministe pour des paramètres donnés)
 
 /** Programme vérifié KCC-1 d'un artefact (mis en cache). */
-export function programOf(spec, artifact) {
+export function programOf(spec: ContractSpec, artifact: string): VerifiedProgram {
   const key = `${spec.contract}\n${artifact}`;
   let p = verified.get(key);
   if (!p) {
@@ -38,17 +41,36 @@ export function programOf(spec, artifact) {
   return p;
 }
 
+/** Argument de constructeur au format ABI du compilateur Silverscript. */
+export type CtorArg =
+  | { readonly kind: 'bytes'; readonly value: ArrayLike<number> }
+  | { readonly kind: 'int'; readonly value: number }
+  | { readonly kind: 'bool'; readonly value: boolean };
+
+/** Racine immuable du contrat avec la valeur passée au constructeur (hex pour des octets). */
+export type Immutable = ImmutableDecl & { readonly value: string | number | boolean };
+
+/** Contrat compilé et vérifié (KCC-1 / KCC-2). */
+export interface CompiledProgram {
+  /** Artefact JSON du compilateur. */
+  artifact: string;
+  redeemHex: string;
+  address: string;
+  program: VerifiedProgram;
+  immutables: Immutable[];
+}
+
 /** Valeur (hex ou nombre) d'un argument de constructeur au format ABI du compilateur. */
-const argValue = (a) => (a.kind === 'bytes' ? bytesToHex(a.value) : a.value);
+const argValue = (a: CtorArg): string | number | boolean => (a.kind === 'bytes' ? bytesToHex(a.value) : a.value);
 
 /**
  * Compile un contrat, vérifie le programme (KCC-1) et ses autorités (KCC-2), et calcule son adresse P2SH.
  * `ctorArgs` suit l'ordre du constructeur : d'abord les racines immuables déclarées dans `spec.immutables`,
  * puis, pour un contrat à état, la valeur initiale de l'état.
  */
-export async function compileProgram(spec, source, ctorArgs, networkId) {
+export async function compileProgram(spec: ContractSpec, source: string, ctorArgs: readonly CtorArg[], networkId: string): Promise<CompiledProgram> {
   if (ctorArgs.length !== spec.immutables.length + spec.state.length) throw new Error('ABI : nombre de paramètres incorrect.');
-  const immutables = spec.immutables.map((d, i) => ({ ...d, value: argValue(ctorArgs[i]) }));
+  const immutables = spec.immutables.map((d, i): Immutable => ({ ...d, value: argValue(ctorArgs[i]) }));
   for (const a of spec.authorities) {
     const imm = immutables.find((d) => d.name === a.value);
     if (!imm) throw new Error(`KCC-2 : valeur du rôle ${a.role} introuvable.`);
@@ -71,7 +93,7 @@ export async function compileProgram(spec, source, ctorArgs, networkId) {
 }
 
 /** Script de signature KCC-1 vérifié pour appeler `entryName` avec une signature de 65 octets. */
-export async function entrySigScript(spec, artifact, entryName, sigBytes) {
+export async function entrySigScript(spec: ContractSpec, artifact: string, entryName: string, sigBytes: Iterable<number> | ArrayLike<number>): Promise<string> {
   if (!Object.hasOwn(spec.entries, entryName)) throw new Error(`Entrée ${entryName} inconnue.`);
   const sig = Array.from(sigBytes);
   if (sig.length !== SIG_LEN) throw new Error('Signature de taille inattendue.');
@@ -83,17 +105,19 @@ export async function entrySigScript(spec, artifact, entryName, sigBytes) {
 }
 
 /** Script de signature de même taille qu'un vrai, pour estimer la masse avant de signer. */
-export const placeholderSigScript = (spec, artifact, entryName) => entrySigScript(spec, artifact, entryName, new Array(SIG_LEN).fill(0));
+export const placeholderSigScript = (spec: ContractSpec, artifact: string, entryName: string): Promise<string> => entrySigScript(spec, artifact, entryName, new Array<number>(SIG_LEN).fill(0));
+
+/** Compilation décrite par l'ABI : une par état du contrat. */
+export type AbiBuild = Pick<CompiledProgram, 'address' | 'program' | 'immutables'>;
 
 /**
  * Program ABI publiable (KCC-1 + KCC-2) : de quoi construire et décoder les invocations sans le code de l'app.
- * @param {object} spec        déclaration statique (specs.js)
- * @param {Array<{ address: string, program: object, immutables: object[] }>} builds  une compilation par état
+ * `spec` : déclaration statique (specs.ts) ; `builds` : une compilation par état.
  */
-export function programAbi(spec, builds, version = 1) {
+export function programAbi(spec: ContractSpec, builds: readonly AbiBuild[], version = 1) {
   const [first] = builds;
   const p = first.program;
-  const value = (name) => first.immutables.find((d) => d.name === name)?.value;
+  const value = (name: string): StateValue | undefined => first.immutables.find((d) => d.name === name)?.value;
   const kip20 = version === CID_VERSION ? {
     kip20: {
       contract_version: version,
@@ -142,12 +166,13 @@ export function programAbi(spec, builds, version = 1) {
  * Version du contrat d'une sauvegarde, déduite de son source : il doit être EXACTEMENT celui d'une des versions
  * connues de l'app (1 : sans Covenant ID, 2 : avec). Un champ `contractVersion` éventuel doit concorder.
  */
-export function sourceVersion(sources, backup) {
-  const src = String(backup?.source ?? '').replace(/\r\n/g, '\n');
+export function sourceVersion(sources: Readonly<Record<number, string>>, backup: unknown): number {
+  const src = String(prop(backup, 'source') ?? '').replace(/\r\n/g, '\n');
   const found = Object.entries(sources).find(([, s]) => s === src);
   if (!found) throw new SendError('Le contrat de cette sauvegarde diffère de ceux de cette version de l’app. Import refusé.');
   const version = Number(found[0]);
-  if (backup.contractVersion !== undefined && Number(backup.contractVersion) !== version) {
+  const declared = prop(backup, 'contractVersion');
+  if (declared !== undefined && Number(declared) !== version) {
     throw new SendError('Version de contrat incohérente dans cette sauvegarde. Import refusé.');
   }
   return version;
@@ -157,14 +182,22 @@ export function sourceVersion(sources, backup) {
  * Contrôle, à l'import d'une sauvegarde, l'ABI qu'elle contient (si présente) : il doit être identique à celui
  * recalculé localement. Une sauvegarde plus ancienne, sans ABI, reste acceptée (le contrôle d'adresse suffit).
  */
-export function checkImportedAbi(abi, expected) {
+export function checkImportedAbi(abi: unknown, expected: unknown): void {
   if (abi === undefined) return;
-  const pick = (x) => JSON.stringify({
-    contract: x?.contract,
-    template: x?.kcc1?.template_hash,
-    tags: x?.kcc1?.entrypoints?.map((e) => `${e.signature}=${e.dispatch_tag}`),
-    spks: x?.kcc1?.instances?.map((i) => i.script_public_key?.script),
-    auth: x?.kcc2?.authorities?.map((a) => `${a.role}:${a.scheme_byte}:${a.value}`),
+  // ABI lue dans un fichier de sauvegarde : donnée non fiable, comparée champ par champ à l'ABI recalculée.
+  const pick = (x: unknown): string => JSON.stringify({
+    contract: prop(x, 'contract'),
+    template: prop(prop(x, 'kcc1'), 'template_hash'),
+    tags: mapList(prop(prop(x, 'kcc1'), 'entrypoints'), (e) => `${String(prop(e, 'signature'))}=${String(prop(e, 'dispatch_tag'))}`),
+    spks: mapList(prop(prop(x, 'kcc1'), 'instances'), (i) => prop(prop(i, 'script_public_key'), 'script')),
+    auth: mapList(prop(prop(x, 'kcc2'), 'authorities'), (a) => `${String(prop(a, 'role'))}:${String(prop(a, 'scheme_byte'))}:${String(prop(a, 'value'))}`),
   });
   if (pick(abi) !== pick(expected)) throw new Error('L’ABI KCC-1 / KCC-2 de cette sauvegarde ne correspond pas au contrat recompilé. Import refusé.');
+}
+
+/** `v?.map(fn)` sur une donnée non fiable : undefined si absente, TypeError si ce n'est pas une liste. */
+function mapList<T>(v: unknown, fn: (item: unknown) => T): T[] | undefined {
+  if (v == null) return undefined;
+  if (!Array.isArray(v)) throw new TypeError('Liste attendue dans l’ABI.');
+  return v.map((item: unknown) => fn(item));
 }

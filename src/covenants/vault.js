@@ -22,7 +22,7 @@ import source from './vault.sil?raw';
 import sourceCid from './vault.cid.sil?raw';
 import { versionOf, LATEST_VERSION, CID_VERSION, covenantTx, estimateCovenantFee, continuationOf } from './kip20.ts';
 import { loadKaspa } from '../node/kaspa.ts';
-import { compileProgram, entrySigScript, placeholderSigScript, programAbi, checkImportedAbi, sourceVersion, COMPILER } from './program.js';
+import { compileProgram, entrySigScript, placeholderSigScript, programAbi, checkImportedAbi, sourceVersion, COMPILER } from './program.ts';
 import { continuationProgram, bytesToHex as hex } from './kcc1.ts';
 import { CONTRACT_SPECS } from './specs.ts';
 import { withKeys } from '../wallet/wallet.ts';
