@@ -3,19 +3,11 @@ import { escapeHtml } from './status.ts';
 import { el as find } from './dom.ts';
 import { errorMessage } from '../util/json.ts';
 import { encodeQr, qrImageData, qrSvgPath } from '../wallet/qr-encode.ts';
-import type jsQR from 'jsqr';
+import { canCopyImage, loadDecoder, qrPng } from './qr-image.ts';
 import type { AddressEntry } from '../wallet/addresses.ts';
 
 /** Adresse affichée : son numéro et sa forme texte. */
 type ShownEntry = Pick<AddressEntry, 'index' | 'address'>;
-type Decoder = typeof jsQR;
-
-let decoder: Promise<Decoder | undefined> | null = null;
-/** Décodeur jsQR (le même que le lecteur de QR code), chargé à la demande. */
-function loadDecoder(): Promise<Decoder | undefined> {
-  decoder ??= import('jsqr').then((mod) => mod.default).catch(() => undefined);
-  return decoder;
-}
 
 /**
  * QR code de l'adresse, en SVG, seulement s'il se relit à l'identique : l'image est décodée par jsQR
@@ -62,6 +54,7 @@ export function createReceiveScreen(root: HTMLElement, { onNewAddress }: { onNew
         <small class="muted qr-note" data-qr-note hidden></small>
         <div class="address mono" data-address></div>
         <button class="btn btn-primary btn-block" data-copy>Copier l’adresse</button>
+        <button class="btn btn-ghost btn-block" data-copy-qr hidden>Copier le QR code</button>
         <button class="btn btn-ghost btn-block" data-new>Nouvelle adresse</button>
         <small class="field-error" data-new-err hidden></small>
         <p class="inline-warn" data-rotated hidden role="status"></p>
@@ -89,6 +82,19 @@ export function createReceiveScreen(root: HTMLElement, { onNewAddress }: { onNew
       btn.textContent = 'Copie impossible : sélectionnez l’adresse';
     }
     setTimeout(() => { btn.textContent = 'Copier l’adresse'; }, 2000);
+  });
+  // L'image est préparée à l'affichage : Safari exige que la copie parte directement du geste.
+  let qrImage: Blob | null = null;
+  const copyQrBtn = $('[data-copy-qr]');
+  copyQrBtn.addEventListener('click', async () => {
+    if (!qrImage) return;
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': qrImage })]);
+      copyQrBtn.textContent = 'QR code copié ✓';
+    } catch {
+      copyQrBtn.textContent = 'Copie impossible : copiez l’adresse';
+    }
+    setTimeout(() => { copyQrBtn.textContent = 'Copier le QR code'; }, 2000);
   });
   $('[data-new]').addEventListener('click', async () => {
     const err = $('[data-new-err]');
@@ -120,11 +126,17 @@ export function createReceiveScreen(root: HTMLElement, { onNewAddress }: { onNew
     box.setAttribute('aria-busy', 'true');
     box.setAttribute('aria-label', `QR code de l’adresse de réception n° ${entry.index}`);
     note.hidden = true;
+    qrImage = null;
+    copyQrBtn.hidden = true;
     const svg = await verifiedQrSvg(entry.address);
     if (token !== qrToken) return; // une autre adresse est affichée entre-temps
     box.removeAttribute('aria-busy');
     if (svg) {
       box.innerHTML = svg;
+      const png = canCopyImage() ? await qrPng(entry.address).catch(() => null) : null;
+      if (token !== qrToken) return;
+      qrImage = png;
+      copyQrBtn.hidden = !png;
     } else {
       box.hidden = true;
       note.textContent = 'QR code indisponible : copiez l’adresse ci-dessous.';

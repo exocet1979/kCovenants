@@ -5,6 +5,7 @@
 import { el as find } from './dom.ts';
 import type jsQR from 'jsqr';
 import { recipientFromQr } from '../wallet/qr-address.ts';
+import { canPaste, decodeQrImage, pastedAddressText } from './qr-image.ts';
 import { errorMessage } from '../util/json.ts';
 
 /** Décodeur jsQR (chargé à la demande). */
@@ -144,33 +145,48 @@ export function canScan(): boolean {
 }
 
 /**
- * Bouton « Scanner un QR code » pour le champ d'adresse `field` (attribut name) du même
- * formulaire ; `errKey` désigne sa zone d'erreur `[data-err-<errKey>]`, effacée après une lecture.
- * Vide si la caméra n'est pas utilisable.
+ * Boutons « Scanner un QR code » (caméra) et « Coller » (QR code copié en image, ou adresse en texte)
+ * pour le champ d'adresse `field` (attribut name) du même formulaire ; `errKey` désigne sa zone
+ * d'erreur `[data-err-<errKey>]`, effacée après une lecture. Chaque bouton n'apparaît que si le
+ * navigateur le permet.
  */
 export function scanButtonHtml(field: string, errKey: string): string {
-  return canScan() ? `<button type="button" class="btn btn-ghost btn-sm scan-btn" data-scan="${field}" data-scan-err="${errKey}">
+  const scan = canScan() ? `<button type="button" class="btn btn-ghost btn-sm scan-btn" data-scan="${field}" data-scan-err="${errKey}">
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M8 12h8"/></svg>
           Scanner un QR code</button>` : '';
+  const paste = canPaste() ? `<button type="button" class="btn btn-ghost btn-sm scan-btn" data-paste="${field}" data-scan-err="${errKey}" aria-label="Coller un QR code ou une adresse">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-3"/><path d="M9 3h6v4H9z"/></svg>
+          Coller</button>` : '';
+  return scan || paste ? `<div class="scan-row">${scan}${paste}</div>` : '';
 }
 
 /**
  * Relie chaque bouton `[data-scan]` de `form` à son champ d'adresse : l'adresse lue est validée
  * pour le réseau courant (SDK) puis écrite dans le champ, et l'erreur du champ est effacée.
- * Seule l'adresse est reprise ; aucune autre action n'est déclenchée.
+ * Seule l'adresse est reprise ; aucune autre action n'est déclenchée. Même traitement pour
+ * `[data-paste]`, et pour une image collée directement dans le champ (Ctrl+V).
  */
 export function bindAddressScans(form: HTMLFormElement, networkId: () => string): void {
+  const fieldOf = (name = '') => {
+    const field = form.elements.namedItem(name);
+    return field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement ? field : null;
+  };
+  const errorOf = (key = '') => {
+    const err = form.querySelector(`[data-err-${key}]`);
+    return err instanceof HTMLElement ? err : null;
+  };
+
   form.querySelectorAll('[data-scan]').forEach((btn) => {
     if (!(btn instanceof HTMLElement)) return;
     btn.addEventListener('click', () => {
-      const field = form.elements.namedItem(btn.dataset.scan ?? '');
-      if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) return;
+      const field = fieldOf(btn.dataset.scan);
+      if (!field) return;
       openQrScanner({
         onScan: async (text) => {
           try {
             field.value = await recipientFromQr(text, networkId());
-            const err = form.querySelector(`[data-err-${btn.dataset.scanErr ?? ''}]`);
-            if (err instanceof HTMLElement) err.hidden = true;
+            const err = errorOf(btn.dataset.scanErr);
+            if (err) err.hidden = true;
             return null;
           } catch (ex) {
             const msg = errorMessage(ex);
@@ -178,6 +194,41 @@ export function bindAddressScans(form: HTMLFormElement, networkId: () => string)
           }
         },
       });
+    });
+  });
+
+  form.querySelectorAll('[data-paste]').forEach((btn) => {
+    if (!(btn instanceof HTMLButtonElement)) return;
+    const field = fieldOf(btn.dataset.paste);
+    if (!field) return;
+    /** Remplit le champ avec l'adresse lue, ou affiche l'erreur sans toucher à la saisie en cours. */
+    const fill = async (read: Promise<string>): Promise<void> => {
+      const err = errorOf(btn.dataset.scanErr);
+      btn.disabled = true;
+      try {
+        field.value = await recipientFromQr(await read, networkId());
+        if (err) err.hidden = true;
+      } catch (ex) {
+        if (!err) return;
+        const msg = errorMessage(ex);
+        const denied = ex instanceof Error && ex.name === 'NotAllowedError';
+        err.textContent = denied ? 'Collage refusé ou annulé.'
+          : msg === 'Adresse invalide.' ? 'Le contenu collé n’est pas une adresse Kaspa valide.' : msg;
+        err.hidden = false;
+      } finally {
+        btn.disabled = false;
+      }
+    };
+    // Lecture lancée directement dans le geste : Safari l'exige (et affiche sa bulle « Coller »).
+    btn.addEventListener('click', () => {
+      void fill(navigator.clipboard.read().then((items) => pastedAddressText(items)));
+    });
+    field.addEventListener('paste', (e) => {
+      if (!(e instanceof ClipboardEvent) || e.clipboardData?.getData('text')) return; // texte : collage normal
+      const image = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith('image/'));
+      if (!image) return;
+      e.preventDefault();
+      void fill(pastedAddressText([{ types: [image.type], getType: async () => image }], decodeQrImage));
     });
   });
 }
