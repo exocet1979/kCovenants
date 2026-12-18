@@ -9,6 +9,7 @@ import {
 import { saveLock, removeLock } from '../covenants/registry.ts';
 import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.ts';
 import { escapeHtml } from './status.ts';
+import { offerBiometric } from './biometric.ts';
 import { el as find, all, control } from './dom.ts';
 import { bookOf, rpcFor, walletOf } from './context.ts';
 import type { CovenantContext } from './context.ts';
@@ -247,6 +248,7 @@ export function createTimeLockUI(root: HTMLElement, { connection, getContext, on
     ack().addEventListener('change', () => { btn.disabled = !ack().checked; });
     prepareBackup(lock, plan.networkId);
     find(body, '[data-dl]', HTMLElement).addEventListener('click', () => download(lock, plan.networkId));
+    offerBiometric(fm);
     fm.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (busy || !ack().checked) return;
@@ -429,6 +431,7 @@ export function createTimeLockUI(root: HTMLElement, { connection, getContext, on
     const fm = find(body, '[data-form]', HTMLFormElement);
     const pwField = () => control(fm, 'pw', HTMLInputElement);
     pwField().focus();
+    offerBiometric(fm);
     fm.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (busy) return;

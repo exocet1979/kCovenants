@@ -13,6 +13,7 @@ import { shortAddr } from './vault.ts';
 import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.ts';
 import { escapeHtml } from './status.ts';
 import { backupActionsHtml, bindBackupActions } from './backup-file.ts';
+import { offerBiometric } from './biometric.ts';
 import { el as find, all as findAll, control } from './dom.ts';
 import { bookOf, rpcFor, walletOf } from './context.ts';
 import type { CovenantContext } from './context.ts';
@@ -288,6 +289,7 @@ export function createWhitelistUI(root: HTMLElement, { connection, getContext, o
     const pwField = () => control(fm, 'pw', HTMLInputElement);
     ack().addEventListener('change', () => { btn.disabled = !ack().checked; });
     bindBackup(body, wl, plan.networkId);
+    offerBiometric(fm);
     fm.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (busy || !ack().checked) return;
@@ -526,6 +528,7 @@ export function createWhitelistUI(root: HTMLElement, { connection, getContext, o
     const fm = find(body, '[data-form]', HTMLFormElement);
     const pwField = () => control(fm, 'pw', HTMLInputElement);
     pwField().focus();
+    offerBiometric(fm);
     fm.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (busy) return;

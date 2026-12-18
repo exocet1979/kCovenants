@@ -2,6 +2,7 @@
 // historique via indexeur et suppression du wallet de l'appareil.
 import { escapeHtml } from './status.ts';
 import { getThemePref, setThemePref } from './theme.ts';
+import { createBiometricSettings } from './biometric.ts';
 import { el as find } from './dom.ts';
 import type { ElementClass } from './dom.ts';
 import type { WalletView } from '../wallet/wallet.ts';
@@ -45,6 +46,8 @@ export function createMenu(root: HTMLElement, { onShow, onOpenWallets, onDeleteW
         </label>
       </div>
 
+      <div data-biometric-slot></div>
+
       <h2 class="section-title">Apparence</h2>
       <div class="drawer-group">
         <div class="theme-picker" role="radiogroup" aria-label="Thème">
@@ -83,6 +86,7 @@ export function createMenu(root: HTMLElement, { onShow, onOpenWallets, onDeleteW
   const doBtn = (): HTMLButtonElement => $('[data-do]', HTMLButtonElement);
   const indexer = (): HTMLInputElement => $('[data-indexer]', HTMLInputElement);
 
+  const biometric = createBiometricSettings($('[data-biometric-slot]'));
   const resetConfirm = () => { $('[data-confirm]').hidden = true; typed().value = ''; doBtn().disabled = true; };
   $('[data-wallets]').addEventListener('click', () => onOpenWallets());
   $('[data-delete]').addEventListener('click', () => {
@@ -115,6 +119,7 @@ export function createMenu(root: HTMLElement, { onShow, onOpenWallets, onDeleteW
       $('[data-danger-group]').hidden = !wallet;
       $('[data-danger-title]').hidden = !wallet;
       if (!wallet) resetConfirm();
+      biometric.refresh();
       $('[data-del-name]').textContent = String(wallet?.name ?? '');
       $('[data-wallets-count]').textContent = count ? `${count} sur cet appareil` : 'Aucun';
       $('[data-wallet]').innerHTML = wallet

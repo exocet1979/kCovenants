@@ -13,7 +13,7 @@ export function renderPasswordStep(body: HTMLElement, { onDone }: { onDone: (pas
     <section class="card prose">
       <h2>Mot de passe de l’appareil</h2>
       <p>Il chiffre la phrase de récupération sur cet appareil (AES-256-GCM, clé dérivée par PBKDF2-SHA256 avec 600 000 itérations).
-         Il vous sera demandé pour chaque signature. S’il est perdu, seule la phrase papier permet de restaurer le wallet.</p>
+         Il vous sera demandé pour chaque signature, sauf si vous activez ensuite la biométrie dans Réglages. S’il est perdu, seule la phrase papier permet de restaurer le wallet.</p>
       <form class="form" data-form autocomplete="off">
         <label class="field">
           <span>Mot de passe (${MIN_PASSWORD} caractères minimum)</span>

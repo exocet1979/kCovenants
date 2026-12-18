@@ -14,6 +14,7 @@ import { shortAddr } from './vault.ts';
 import { covenantIdRows, genesisRow, doneRow, GENESIS_HINT } from './covenant-id.ts';
 import { escapeHtml } from './status.ts';
 import { backupActionsHtml, bindBackupActions } from './backup-file.ts';
+import { offerBiometric } from './biometric.ts';
 import { el as find, all, control } from './dom.ts';
 import { bookOf, rpcFor, walletOf } from './context.ts';
 import type { CovenantContext } from './context.ts';
@@ -304,6 +305,7 @@ export function createDeadmanUI(root: HTMLElement, { connection, getContext, onC
     const pwField = () => control(fm, 'pw', HTMLInputElement);
     ack().addEventListener('change', () => { btn.disabled = !ack().checked; });
     bindBackup(body, dm, plan.networkId);
+    offerBiometric(fm);
     fm.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (busy || !ack().checked) return;
@@ -573,6 +575,7 @@ export function createDeadmanUI(root: HTMLElement, { connection, getContext, onC
     const fm = find(body, '[data-form]', HTMLFormElement);
     const pwField = () => control(fm, 'pw', HTMLInputElement);
     pwField().focus();
+    offerBiometric(fm);
     fm.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (busy) return;

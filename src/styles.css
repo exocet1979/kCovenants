@@ -707,6 +707,7 @@ label.checks.single { margin-top: 12px; }
 .drawer-item.danger { color: var(--error); }
 .drawer-item.danger .di-ico { background: var(--error-container); color: var(--on-error-container); }
 .drawer-item.toggle input { flex: none; }
+[data-bio-setup] [data-bio-form] { margin-top: 18px; }
 .danger-card { background: var(--error-container); color: var(--on-error-container); border-color: transparent; display: flex; flex-direction: column; gap: 12px; }
 .danger-card p { margin: 0; line-height: 1.5; color: inherit; }
 .danger-card .field > span { color: inherit; }

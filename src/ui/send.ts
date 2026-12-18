@@ -5,6 +5,7 @@ import { formatKas, unitFor } from '../wallet/balance.ts';
 import { escapeHtml } from './status.ts';
 import { rpcOf } from '../wallet/send.ts';
 import type { FeeTier, PreparedSend, SendBook, SendConnection, SendResult } from '../wallet/send.ts';
+import { offerBiometric } from './biometric.ts';
 import { el as find, control } from './dom.ts';
 import { errorMessage, isArray, prop } from '../util/json.ts';
 import { bindAddressScans, scanButtonHtml } from './qr-scanner.ts';
@@ -223,6 +224,7 @@ export function createSendScreen(root: HTMLElement, { connection, onSent }: {
     const err = find(body, '[data-err]', HTMLElement);
     const pwField = (): HTMLInputElement => control(fm, 'pw', HTMLInputElement);
     pwField().focus();
+    offerBiometric(fm);
     fm.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (busy) return;

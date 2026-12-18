@@ -11,6 +11,7 @@
 import { loadKaspa } from '../node/kaspa.ts';
 import { encryptSecret, decryptSecret } from './vault-crypto.ts';
 import type { VaultEnvelope } from './vault-crypto.ts';
+import { removeBiometric } from './biometric.ts';
 import type { PrivateKey, PrivateKeyGenerator, PublicKeyGenerator, XPrv } from '../../vendor/kaspa/kaspa.js';
 import { parseJson, prop, isRecord, isArray } from '../util/json.ts';
 
@@ -304,6 +305,7 @@ export function deleteWallet(id: string | null = readStore().active): void {
   store.list = store.list.filter((w) => w.id !== id);
   if (store.active === id) store.active = store.list[0]?.id ?? null;
   writeStore(store);
+  if (id) removeBiometric(id);
 }
 
 function readRaw(): StoredWallet | null {
