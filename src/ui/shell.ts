@@ -258,11 +258,12 @@ export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreate
 
   // Navigation entre les vues : fondu + léger glissement, défilement remis en haut.
   let current = 'home';
-  function showView(id: string | undefined, enter?: 'next' | 'prev'): void {
+  function showView(id: string | undefined, swiped = false): void {
     if (!VIEWS.some((v) => v.id === id)) return;
+    if (!swiped) swipe.stop();
     all(root, '[data-view]', HTMLElement).forEach((v) => {
-      // Après un glissement, la vue arrive du côté opposé au doigt.
-      if (v.dataset.view === id && id !== current) { if (enter) v.dataset.enter = enter; else delete v.dataset.enter; }
+      // Après un glissement, la vue est déjà à l'écran : pas d'animation d'entrée.
+      if (v.dataset.view === id && id !== current) v.toggleAttribute('data-swiped', swiped);
       v.dataset.active = String(v.dataset.view === id);
     });
     all(root, '[data-nav]', HTMLElement).forEach((b) => {
@@ -281,10 +282,10 @@ export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreate
   });
   // Glissement du doigt : onglet voisin, dans l'ordre de la barre du bas.
   const neighbour = (step: -1 | 1) => VIEWS[VIEWS.findIndex((v) => v.id === current) + step]?.id;
-  bindSwipe($('main.home'), {
+  const swipe = bindSwipe($('main.home'), {
     view: () => $(`[data-view="${current}"]`),
-    canStep: (step) => neighbour(step) !== undefined,
-    onStep: (step) => showView(neighbour(step), step === 1 ? 'next' : 'prev'),
+    neighbour: (step) => { const id = neighbour(step); return id ? $(`[data-view="${id}"]`) : null; },
+    onStep: (step) => showView(neighbour(step), true),
   });
 
   $('#account-btn').addEventListener('click', () => onOpenWallets?.());
@@ -360,6 +361,9 @@ export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreate
   const contentObserver = new MutationObserver(() => fitBalance());
   contentObserver.observe(balanceEl, { childList: true, characterData: true, subtree: true });
   document.fonts?.ready.then(fitBalance);
+
+  // L'animation du montant ne doit pas se rejouer à chaque retour sur l'accueil.
+  amountEl.addEventListener('animationend', () => amountEl.classList.remove('bump'));
 
   // Solde masqué : double-clic (ou Entrée / Espace au clavier) sur le montant pour basculer.
   // Seul l'affichage change ; la préférence est enregistrée par l'appelant.
