@@ -247,6 +247,9 @@ strong { font-weight: 650; }
 .view { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .view[data-active="false"] { display: none; }
 .view[data-active="true"] { animation: view-in var(--d-slow) var(--ease-emph) both; }
+.view[data-active="true"][data-enter="next"] { animation-name: view-next; }
+.view[data-active="true"][data-enter="prev"] { animation-name: view-prev; }
+main.home { flex: 1 0 auto; touch-action: pan-y pinch-zoom; } /* glissement horizontal, zone vide comprise : changement d’onglet (ui/swipe.ts) */
 .view-head { display: flex; flex-direction: column; gap: 6px; padding: 10px 4px 2px; }
 .view-head h1 { margin: 0; font: var(--display-s); letter-spacing: -0.02em; }
 .view-head p { margin: 0; color: var(--on-surface-variant); font: var(--body-m); }
@@ -785,6 +788,8 @@ details.source pre { white-space: pre-wrap; background: var(--surface-container-
 @keyframes blink { 50% { opacity: 0.25; } }
 @keyframes ring { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--success) 60%, transparent); } 100% { box-shadow: 0 0 0 14px transparent; } }
 @keyframes view-in { from { opacity: 0; transform: translateY(12px); } }
+@keyframes view-next { from { opacity: 0; transform: translateX(56px); } }
+@keyframes view-prev { from { opacity: 0; transform: translateX(-56px); } }
 @keyframes rise-in { from { opacity: 0; transform: translateY(10px); } }
 @keyframes msg-in { from { opacity: 0; transform: translateY(-4px); } }
 @keyframes scrim-in { from { opacity: 0; } }

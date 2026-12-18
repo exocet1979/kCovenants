@@ -10,6 +10,7 @@ import type { BalanceState } from '../wallet/balance.ts';
 import type { PriceState } from '../wallet/price.ts';
 import type { WalletView } from '../wallet/wallet.ts';
 import { el as find, all, closest, text } from './dom.ts';
+import { bindSwipe } from './swipe.ts';
 import type { ElementClass } from './dom.ts';
 
 /** Ligne d'un covenant à état : vault, limite, liste blanche, dead man switch. */
@@ -257,9 +258,13 @@ export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreate
 
   // Navigation entre les vues : fondu + léger glissement, défilement remis en haut.
   let current = 'home';
-  function showView(id: string | undefined): void {
+  function showView(id: string | undefined, enter?: 'next' | 'prev'): void {
     if (!VIEWS.some((v) => v.id === id)) return;
-    all(root, '[data-view]', HTMLElement).forEach((v) => { v.dataset.active = String(v.dataset.view === id); });
+    all(root, '[data-view]', HTMLElement).forEach((v) => {
+      // Après un glissement, la vue arrive du côté opposé au doigt.
+      if (v.dataset.view === id && id !== current) { if (enter) v.dataset.enter = enter; else delete v.dataset.enter; }
+      v.dataset.active = String(v.dataset.view === id);
+    });
     all(root, '[data-nav]', HTMLElement).forEach((b) => {
       if (b.dataset.nav === id) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     });
@@ -273,6 +278,13 @@ export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreate
   root.addEventListener('click', (e) => {
     const g = closest(e.target, '[data-goto]');
     if (g) showView(g.dataset.goto);
+  });
+  // Glissement du doigt : onglet voisin, dans l'ordre de la barre du bas.
+  const neighbour = (step: -1 | 1) => VIEWS[VIEWS.findIndex((v) => v.id === current) + step]?.id;
+  bindSwipe($('main.home'), {
+    view: () => $(`[data-view="${current}"]`),
+    canStep: (step) => neighbour(step) !== undefined,
+    onStep: (step) => showView(neighbour(step), step === 1 ? 'next' : 'prev'),
   });
 
   $('#account-btn').addEventListener('click', () => onOpenWallets?.());
@@ -377,8 +389,12 @@ export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreate
   // notamment) n'émettent pas `dblclick`. Deux appuis à moins de 350 ms et 30 px d'écart.
   let lastTap: { at: number; x: number; y: number } | null = null;
   let touchToggledAt = -Infinity;
+  let tapStart = { x: 0, y: 0 };
+  balanceEl.addEventListener('pointerdown', (e) => { tapStart = { x: e.clientX, y: e.clientY }; });
   balanceEl.addEventListener('pointerup', (e) => {
     if (e.pointerType !== 'touch') return;
+    // Un glissement (changement d'onglet) n'est pas un appui.
+    if (Math.hypot(e.clientX - tapStart.x, e.clientY - tapStart.y) > 10) { lastTap = null; return; }
     const now = performance.now();
     if (lastTap && now - lastTap.at < 350 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30) {
       lastTap = null;
