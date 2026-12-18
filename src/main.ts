@@ -7,6 +7,7 @@ import { createImportFlow } from './ui/import-wallet.ts';
 import { createReceiveScreen } from './ui/receive.ts';
 import { createMenu } from './ui/menu.ts';
 import { initTheme } from './ui/theme.ts';
+import { initAppLock } from './ui/app-lock.ts';
 import { createSendScreen } from './ui/send.ts';
 import { loadSettings, saveSettings } from './settings.ts';
 import { loadWallet, deleteWallet, listWallets, setActiveWallet } from './wallet/wallet.ts';
@@ -56,6 +57,7 @@ function sendPlanOf(plan: PreparedSend | { readonly op: string } | undefined): P
 }
 
 initTheme();
+initAppLock(); // avant tout affichage : rien n'est visible tant que l'app est verrouillée
 const app = find(document, '#app', HTMLElement);
 const settings = loadSettings();
 const connection = new NodeConnection();

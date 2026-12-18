@@ -3,10 +3,13 @@ import { checkPassword, loadWallet } from '../wallet/wallet.ts';
 import {
   biometricName, biometricUnavailable, createPasskey, hasBiometric, removeBiometric, saveBiometric, sealWithPasskey, unlockPassword,
 } from '../wallet/biometric.ts';
+import { appLockEnabled, setAppLock } from '../wallet/app-lock.ts';
+import { confirmIdentity } from './app-lock.ts';
 import { control, el as find } from './dom.ts';
 import { escapeHtml } from './status.ts';
 import { errorMessage } from '../util/json.ts';
 
+const LOCK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
 export const FACE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M9 9.5v1M15 9.5v1M12 9.5v3h-.8M9 15.2c1.8 1.4 4.2 1.4 6 0"/></svg>';
 
 /**
@@ -67,10 +70,17 @@ export function createBiometricSettings(host: HTMLElement): { refresh(): void } 
         <span class="di-text">Signer avec ${name} <small data-bio-hint></small></span>
         <input type="checkbox" role="switch" data-bio-toggle disabled />
       </label>
+      <label class="drawer-item toggle">
+        <span class="di-ico">${LOCK_ICON}</span>
+        <span class="di-text">Verrouiller l’app à l’ouverture <small data-lock-hint></small></span>
+        <input type="checkbox" role="switch" data-lock-toggle disabled />
+      </label>
     </div>
     <section class="card prose" data-bio-setup hidden></section>`;
   const toggle = find(host, '[data-bio-toggle]', HTMLInputElement);
   const hint = find(host, '[data-bio-hint]', HTMLElement);
+  const lockToggle = find(host, '[data-lock-toggle]', HTMLInputElement);
+  const lockHint = find(host, '[data-lock-hint]', HTMLElement);
   const setup = find(host, '[data-bio-setup]', HTMLElement);
   // Change à chaque abandon ou changement de wallet : une étape asynchrone en retard ne fait alors plus rien.
   let run = 0;
@@ -82,15 +92,28 @@ export function createBiometricSettings(host: HTMLElement): { refresh(): void } 
     const mine = run;
     const wallet = loadWallet();
     host.hidden = !wallet;
-    if (!wallet) return;
+    // Plus aucun wallet : rien à verrouiller, et le prochain wallet ne doit pas hériter du réglage.
+    if (!wallet) { setAppLock(false); return; }
     const on = hasBiometric(wallet.id);
     toggle.checked = on;
+    refreshLock(on);
     const reason = await biometricUnavailable();
     if (mine !== run) return;
     toggle.disabled = !on && reason !== null;
     hint.textContent = reason ?? (on
       ? 'Activé pour ce wallet. Le mot de passe reste utilisable.'
       : 'Remplace la saisie du mot de passe à chaque signature, pour ce wallet.');
+  }
+
+  function refreshLock(biometricOn: boolean): void {
+    const locked = appLockEnabled();
+    lockToggle.checked = locked;
+    lockToggle.disabled = !locked && !biometricOn;
+    lockHint.textContent = locked
+      ? `Demande ${biometricOn ? name : 'le mot de passe'} à l’ouverture et après 1 minute hors de l’app.`
+      : biometricOn
+        ? `Cache l’app jusqu’à la vérification par ${name} ou le mot de passe.`
+        : `Activez d’abord « Signer avec ${name} ».`;
   }
 
   function start(walletId: string, label: string): void {
@@ -174,6 +197,15 @@ export function createBiometricSettings(host: HTMLElement): { refresh(): void } 
       removeBiometric(wallet.id);
       void refresh().then(() => { hint.textContent = 'Désactivé : le mot de passe chiffré est effacé. Vous pouvez aussi supprimer la clé d’accès « kCovenants » dans les mots de passe de l’appareil.'; });
     }
+  });
+
+  // Activer comme désactiver demande une vérification : une app laissée ouverte ne suffit pas à retirer le verrou.
+  lockToggle.addEventListener('change', async () => {
+    const wanted = lockToggle.checked;
+    lockToggle.checked = !wanted;
+    if (await confirmIdentity()) setAppLock(wanted);
+    const wallet = loadWallet();
+    refreshLock(wallet !== null && hasBiometric(wallet.id));
   });
 
   return { refresh() { void refresh(); } };
