@@ -80,7 +80,7 @@ async function env(version: 1 | 2) {
 test('destinations : scriptPubKey, libellés, paramètres', async () => {
   assert.equal(await W.spkHexOfAddress(FOREIGN, NETWORK), ALLOWED[1].spk);
   await assert.rejects(W.spkHexOfAddress('x', NETWORK), isSendError('to'));
-  assert.equal(W.maxFeeFor('mainnet'), 5_000_000n);
+  assert.equal(W.maxFeeFor('mainnet'), 50_000_000n, 'même minimum de 100 sompi/g que testnet');
   assert.equal(W.maxFeeFor(NETWORK), 50_000_000n);
   const { wallet } = await setupWallet();
   const dests = [{ address: ` ${DEST} `, label: '  Épargne   perso ' }, { address: '' }, { address: FOREIGN, label: 'x'.repeat(50) }];

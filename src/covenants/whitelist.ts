@@ -38,9 +38,10 @@ export const sourceOf = (v: unknown): string => WHITELIST_SOURCES[versionOf(v)];
 export const SPEC = CONTRACT_SPECS.whitelist;
 export const CONTRACT = SPEC.contract;
 export const MAX_DESTINATIONS = 3;
-// Plafond de frais par transaction, inscrit dans le contrat. Sur testnet le minimum est 100 sompi/gramme
-// (100 × mainnet) et la masse de stockage KIP-9 d'une sortie de 0,2 KAS dépasse 50 000 grammes.
-export const maxFeeFor = (networkId: string): bigint => (networkId === 'mainnet' ? 5_000_000n : 50_000_000n);
+// Plafond de frais par transaction, inscrit dans le contrat. Le minimum est de 100 sompi/gramme sur tous les réseaux
+// (rusty-kaspa v2.1.0, DEFAULT_MINIMUM_RELAY_TRANSACTION_FEE) et la masse de stockage KIP-9 d'une sortie de 0,2 KAS
+// dépasse 50 000 grammes : avec un plafond de 0,05 KAS, de petits paiements seraient impossibles.
+export const maxFeeFor = (_networkId: string): bigint => 50_000_000n;
 export const MIN_AMOUNT = 20_000_000n;  // 0,2 KAS : sortie minimale (au-dessous, la masse de stockage KIP-9 explose)
 export const PAY_MAX_INPUTS = 8;        // bornes du contrat (MAX_INPUTS / MAX_OUTPUTS)
 export const RECOVER_MAX_INPUTS = 40;

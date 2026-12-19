@@ -2,6 +2,7 @@
 // et barre de navigation en bas (thumb-first, Material 3 Expressive).
 import { Status } from '../node/connection.ts';
 import { STATUS_META, formatInt, escapeHtml } from './status.ts';
+import { networkLabel } from '../node/networks.ts';
 import { BalanceStatus, formatKas, unitFor } from '../wallet/balance.ts';
 import { formatUsd, formatUnitPrice, sompiToUsd } from '../wallet/price.ts';
 import kaspaMarkUrl from '../assets/kaspa-mark.svg?url';
@@ -163,7 +164,7 @@ export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreate
           <div class="banner" id="offline-banner" hidden>
             <div>
               <strong>Non connecté à un nœud</strong>
-              <p id="banner-text">Connectez-vous au testnet Kaspa pour commencer.</p>
+              <p id="banner-text">Connectez-vous au réseau Kaspa pour commencer.</p>
             </div>
             <button class="btn btn-primary btn-sm" id="banner-connect">Se connecter</button>
           </div>
@@ -659,10 +660,10 @@ export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreate
       chip.dataset.tone = meta.tone;
       find(chip, '.net-label', HTMLElement).textContent =
         state.status === Status.CONNECTED || state.status === Status.UNSYNCED
-          ? text(state.info?.networkId ?? state.networkId)
+          ? networkLabel(state.info?.networkId ?? state.networkId)
           : meta.label;
 
-      $('#network-line').textContent = `Réseau : ${state.networkId ?? '—'}`;
+      $('#network-line').textContent = `Réseau : ${networkLabel(state.networkId)}`;
 
       const banner = $('#offline-banner');
       const showBanner = state.status === Status.IDLE || state.status === Status.ERROR;
@@ -670,7 +671,7 @@ export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreate
       banner.dataset.tone = state.status === Status.ERROR ? 'err' : 'off';
       $('#banner-text').textContent = state.status === Status.ERROR
         ? text(state.error)
-        : 'Connectez-vous au testnet Kaspa pour commencer.';
+        : `Connectez-vous à Kaspa ${networkLabel(state.networkId)} pour commencer.`;
       $('#banner-connect').textContent = state.status === Status.ERROR ? 'Réessayer' : 'Se connecter';
 
       let line = meta.label;

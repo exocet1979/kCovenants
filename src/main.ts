@@ -1,7 +1,9 @@
 import './styles.css';
-import { NodeConnection, NETWORKS, Status, ConnectionEvent } from './node/connection.ts';
+import { NodeConnection, Status, ConnectionEvent } from './node/connection.ts';
 import { renderShell } from './ui/shell.ts';
 import { createNodeScreen } from './ui/node-screen.ts';
+import { createNetworkScreen } from './ui/network-screen.ts';
+import { networkLabel } from './node/networks.ts';
 import { createWalletFlow } from './ui/create-wallet.ts';
 import { createImportFlow } from './ui/import-wallet.ts';
 import { createReceiveScreen } from './ui/receive.ts';
@@ -9,7 +11,7 @@ import { createMenu } from './ui/menu.ts';
 import { initTheme } from './ui/theme.ts';
 import { initAppLock } from './ui/app-lock.ts';
 import { createSendScreen } from './ui/send.ts';
-import { loadSettings, saveSettings } from './settings.ts';
+import { loadSettings, saveSettings, switchNetwork } from './settings.ts';
 import { loadWallet, deleteWallet, listWallets, setActiveWallet } from './wallet/wallet.ts';
 import { createWalletsScreen } from './ui/wallets.ts';
 import { AddressBook, clearAddressBook } from './wallet/addresses.ts';
@@ -145,12 +147,10 @@ const shell = renderShell(app, {
 
 const nodeScreen = createNodeScreen(document.body, {
   settings,
-  networks: NETWORKS,
+  onChangeNetwork: () => networkScreen.open(),
   onConnect: (cfg) => {
-    const networkChanged = cfg.networkId !== settings.networkId;
     Object.assign(settings, cfg);
     connect();
-    if (networkChanged) refreshWallet();
   },
   onDisconnect: () => {
     settings.autoConnect = false;
@@ -158,6 +158,22 @@ const nodeScreen = createNodeScreen(document.body, {
     connection.disconnect();
   },
   onPing: () => connection.ping(),
+});
+
+/** Change de réseau : rien de l'ancien réseau (connexion, adresses, solde, covenants) ne reste à l'écran. */
+const networkScreen = createNetworkScreen(document.body, {
+  getNetworkId: () => settings.networkId,
+  onSwitch: (networkId) => {
+    switchNetwork(settings, networkId);
+    saveSettings(settings);
+    connection.selectNetwork(networkId);
+    nodeScreen.sync();
+    menu.setNetwork(networkLabel(networkId));
+    menu.setIndexer(settings.historyIndexer, indexerHost(networkId));
+    refreshWallet();
+    refreshLocks(); // carnet en cours de chargement : vide la liste de l'ancien réseau
+    if (settings.autoConnect) connect();
+  },
 });
 
 const walletFlow = createWalletFlow(document.body, {
@@ -398,6 +414,7 @@ const menu = createMenu(shell.settingsHost, {
   onShow: () => shell.showView('settings'),
   // Le registre des time-locks (données publiques) est conservé : après réimport de la phrase,
   // les contrats en cours réapparaissent.
+  onOpenNetwork: () => networkScreen.open(),
   onOpenWallets: () => walletsScreen.open(),
   // Supprime le wallet actif ; le suivant de la liste (s'il y en a) devient actif.
   onDeleteWallet: () => { if (!wallet) return; clearAddressBook(wallet); deleteWallet(wallet.id); wallet = loadWallet(); enterWallet(); },
@@ -529,6 +546,7 @@ shell.update(connection.state);
 nodeScreen.update(connection.state);
 shell.setWallet(wallet, null);
 menu.setWallet(wallet, listWallets().length);
+menu.setNetwork(networkLabel(settings.networkId));
 menu.setIndexer(settings.historyIndexer, indexerHost(settings.networkId));
 refreshWallet();
 

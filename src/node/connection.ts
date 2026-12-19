@@ -11,10 +11,6 @@ import type { IRpcConfig, RpcClient } from '../../vendor/kaspa/kaspa.js';
 import type { NodeMode } from '../settings.ts';
 import { prop, toBigInt, errorMessage } from '../util/json.ts';
 
-export const NETWORKS = [
-  { id: 'testnet-10', label: 'Testnet 10', defaultPort: 17210 },
-];
-
 export const Status = Object.freeze({
   IDLE: 'idle',
   LOADING: 'loading',       // chargement du SDK WASM
@@ -283,6 +279,13 @@ export class NodeConnection extends EventTarget {
       }
       throw err;
     }
+  }
+
+  /** Change le réseau annoncé à l'écran ; toute connexion à l'ancien réseau est d'abord fermée. */
+  async selectNetwork(networkId: string): Promise<void> {
+    const closing = this.disconnect();
+    this._set({ networkId });
+    await closing;
   }
 
   /** Mesure la latence aller-retour avec un ping RPC. */

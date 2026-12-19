@@ -5,9 +5,10 @@ Wallet web Kaspa visuel (design inspiré de Kaspium) avec, à terme, la créatio
 ## État actuel
 
 - Interface de base : accueil (solde, Envoyer / Recevoir, covenants, transactions) et écran **Nœud**.
-- Connexion à un nœud **testnet-10** via wRPC (Borsh), avec le SDK WASM officiel `rusty-kaspa` v2.1.0 (`vendor/kaspa`, voir `VERSION.md`) :
+- **Deux réseaux, mainnet et testnet-10** : Réglages → Réseau, ou l'écran Nœud (`src/ui/network-screen.ts`). Passer sur mainnet demande une confirmation, car les KAS y sont réels. Chaque réseau a ses adresses, son solde, son historique, ses covenants et son nœud personnalisé ; testnet-10 est le réseau par défaut.
+- Connexion à un nœud du réseau choisi via wRPC (Borsh), avec le SDK WASM officiel `rusty-kaspa` v2.1.0 (`vendor/kaspa`, voir `VERSION.md`) :
   - **Nœud public** : choisi par le `Resolver` officiel ;
-  - **Mon nœud** : URL `ws://` / `wss://` (port testnet-10 par défaut : `17210`).
+  - **Mon nœud** : URL `ws://` / `wss://` (ports par défaut : `17110` sur mainnet, `17210` sur testnet-10).
 
 La connexion n'est déclarée « Connecté » que si :
 1. le WebSocket est ouvert ;
@@ -171,7 +172,7 @@ Contrat Silverscript [`src/covenants/whitelist.sil`](src/covenants/whitelist.sil
 
 - **Destinations fixées à la création** : de 1 à 3 adresses (P2PK Schnorr, P2PK ECDSA ou P2SH), inscrites dans le contrat sous forme de `scriptPubKey` complets. Un emplacement inutilisé reprend la première destination. Chaque destination peut porter un nom, stocké localement : il n'entre pas dans le contrat.
 - **Paiement** (clé du wallet) : chaque sortie de la transaction doit aller vers une destination autorisée ou revenir au contrat (rendu). La transaction compte au plus 8 entrées et 4 sorties ; ces bornes sont vérifiées explicitement avant les boucles `for`. Il n'y a ni plafond de montant ni délai.
-- **Frais plafonnés** : total des sorties ≥ total des entrées − `maxFee`. Le plafond est de 0,05 KAS sur mainnet et de 0,5 TKAS sur testnet, où le minimum est de 100 sompi/g. Sans ce contrôle, la clé du wallet pourrait brûler les fonds en frais.
+- **Frais plafonnés** : total des sorties ≥ total des entrées − `maxFee`. Le plafond est de 0,5 KAS : le minimum est de 100 sompi/g sur mainnet comme sur testnet (rusty-kaspa v2.1.0). Sans ce contrôle, la clé du wallet pourrait brûler les fonds en frais.
 - **Récupération** : la clé de récupération, l'adresse de réception n° 0 d'un **autre** wallet, sort tous les fonds vers n'importe quelle adresse, à tout moment. C'est aussi la seule façon de changer la liste : récupérer les fonds, puis recréer une liste.
 - **Protections de l'interface** : une destination ou une clé de récupération qui appartient au wallet lui-même est refusée, car le voleur de la clé pourrait y envoyer les fonds puis les dépenser librement.
 - **Limite connue** : un voleur de la clé du wallet peut enchaîner des paiements vers le contrat lui-même, chacun coûtant jusqu'à `maxFee`. Ces frais vont aux mineurs, pas à lui. La clé de récupération sert alors à retirer le reste.

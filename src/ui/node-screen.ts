@@ -5,10 +5,10 @@ import { STATUS_META, formatInt, escapeHtml } from './status.ts';
 import type { Settings } from '../settings.ts';
 import { el as find, control } from './dom.ts';
 import type { ElementClass } from './dom.ts';
+import { networkLabel, defaultNodeUrl } from '../node/networks.ts';
 
 /** Choix du formulaire : `mode` est la valeur du bouton radio coché ('resolver' ou 'url'). */
 export interface NodeChoice {
-  networkId: string;
   mode: string;
   url: string;
 }
@@ -16,6 +16,8 @@ export interface NodeChoice {
 export interface NodeScreen {
   open(): void;
   close(): void;
+  /** Relit les préférences (après un changement de réseau). */
+  sync(): void;
   update(state: ConnectionState): void;
 }
 
@@ -25,9 +27,9 @@ function infoOf(state: ConnectionState): NodeInfo {
   return state.info;
 }
 
-export function createNodeScreen(root: HTMLElement, { settings, networks, onConnect, onDisconnect, onPing }: {
+export function createNodeScreen(root: HTMLElement, { settings, onChangeNetwork, onConnect, onDisconnect, onPing }: {
   settings: Pick<Settings, 'networkId' | 'mode' | 'url'>;
-  networks: readonly { readonly id: string; readonly label: string }[];
+  onChangeNetwork: () => void;
   onConnect: (choice: NodeChoice) => void;
   onDisconnect: () => void;
   onPing: () => Promise<unknown>;
@@ -56,12 +58,10 @@ export function createNodeScreen(root: HTMLElement, { settings, networks, onConn
       </section>
 
       <form class="card form" autocomplete="off">
-        <label class="field">
+        <div class="field">
           <span>Réseau</span>
-          <select name="networkId">
-            ${networks.map((n) => `<option value="${n.id}">${escapeHtml(n.label)} (${n.id})</option>`).join('')}
-          </select>
-        </label>
+          <button type="button" class="wallet-row" data-change-network><strong data-network-name></strong><span class="network-on">Changer</span></button>
+        </div>
 
         <div class="field">
           <span>Source du nœud</span>
@@ -74,8 +74,8 @@ export function createNodeScreen(root: HTMLElement, { settings, networks, onConn
 
         <label class="field" data-url-field>
           <span>URL wRPC (Borsh)</span>
-          <input name="url" type="text" spellcheck="false" placeholder="ws://127.0.0.1:17210" />
-          <small class="hint">Port par défaut du testnet-10 : 17210. Utilisez wss:// pour un nœud distant.</small>
+          <input name="url" type="text" spellcheck="false" />
+          <small class="hint" data-url-hint></small>
         </label>
 
         <div class="btn-row">
@@ -115,22 +115,27 @@ export function createNodeScreen(root: HTMLElement, { settings, networks, onConn
   const urlField = (): HTMLInputElement => control(form, 'url', HTMLInputElement);
   const checkedMode = (): HTMLInputElement => find(form, 'input[name="mode"]:checked', HTMLInputElement);
 
-  control(form, 'networkId', HTMLSelectElement).value = settings.networkId;
-  find(form, `input[name="mode"][value="${settings.mode}"]`, HTMLInputElement).checked = true;
-  urlField().value = settings.url;
-
   const syncModeUi = () => {
     const isUrl = checkedMode().value === 'url';
     $('[data-url-field]').hidden = !isUrl;
     $('[data-hint-resolver]').hidden = isUrl;
   };
+  const sync = () => {
+    const local = defaultNodeUrl(settings.networkId);
+    $('[data-network-name]').textContent = networkLabel(settings.networkId);
+    find(form, `input[name="mode"][value="${settings.mode}"]`, HTMLInputElement).checked = true;
+    urlField().value = settings.url;
+    urlField().placeholder = local;
+    $('[data-url-hint]').textContent = `Port par défaut sur ${networkLabel(settings.networkId)} : ${local.split(':').at(-1)}. Utilisez wss:// pour un nœud distant.`;
+    syncModeUi();
+  };
   form.addEventListener('change', syncModeUi);
-  syncModeUi();
+  sync();
+  $('[data-change-network]').addEventListener('click', onChangeNetwork);
 
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     onConnect({
-      networkId: control(form, 'networkId', HTMLSelectElement).value,
       mode: checkedMode().value,
       url: urlField().value.trim(),
     });
@@ -153,6 +158,7 @@ export function createNodeScreen(root: HTMLElement, { settings, networks, onConn
   return {
     open() { el.hidden = false; },
     close,
+    sync,
     update(state: ConnectionState) {
       const meta = STATUS_META[state.status];
       const hero = $('.status-hero');

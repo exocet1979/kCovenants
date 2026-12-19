@@ -5,7 +5,7 @@ import { loadSettings, saveSettings } from '../src/settings.ts';
 import { resetStorage } from './helpers/fixtures.ts';
 
 beforeEach(resetStorage);
-const DEFAULTS = { networkId: 'testnet-10', mode: 'resolver', url: 'ws://127.0.0.1:17210', autoConnect: false, historyIndexer: true, hideBalance: false };
+const DEFAULTS = { networkId: 'testnet-10', mode: 'resolver', url: 'ws://127.0.0.1:17210', urls: {}, autoConnect: false, historyIndexer: true, hideBalance: false };
 
 test('valeurs par défaut et données invalides', () => {
   assert.deepEqual(loadSettings(), DEFAULTS);
@@ -18,7 +18,7 @@ test('valeurs par défaut et données invalides', () => {
 });
 
 test('aller-retour', () => {
-  const s = { networkId: 'mainnet', mode: 'url' as const, url: 'wss://n.example:443', autoConnect: true, historyIndexer: false, hideBalance: true };
+  const s = { networkId: 'mainnet', mode: 'url' as const, url: 'wss://n.example:443', urls: { 'testnet-10': 'ws://t.example' }, autoConnect: true, historyIndexer: false, hideBalance: true };
   saveSettings({ ...s, ...{ secret: 'jamais stocké' } });
   assert.deepEqual(loadSettings(), s);
   assert.ok(!(localStorage.getItem('kc.settings.v1') ?? '').includes('secret'));

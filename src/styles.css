@@ -725,6 +725,10 @@ label.checks.single { margin-top: 12px; }
 .drawer-item.danger { color: var(--error); }
 .drawer-item.danger .di-ico { background: var(--error-container); color: var(--on-error-container); }
 .drawer-item.toggle input { flex: none; }
+.network-list { display: flex; flex-direction: column; gap: 10px; }
+.network-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.network-text small { font: var(--body-m); opacity: 0.85; }
+.network-on { margin-left: auto; flex: none; font: var(--label-m); }
 [data-bio-setup] [data-bio-form] { margin-top: 18px; }
 .danger-card { background: var(--error-container); color: var(--on-error-container); border-color: transparent; display: flex; flex-direction: column; gap: 12px; }
 .danger-card p { margin: 0; line-height: 1.5; color: inherit; }

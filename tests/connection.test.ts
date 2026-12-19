@@ -1,7 +1,7 @@
 // Connexion au nœud (src/node/connection) : transitions d'état vérifiables sans réseau.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { NodeConnection, Status, ConnectionEvent, NETWORKS } from '../src/node/connection.ts';
+import { NodeConnection, Status, ConnectionEvent } from '../src/node/connection.ts';
 
 test('URL de nœud invalide : erreur explicite, puis déconnexion', async () => {
   const c = new NodeConnection();
@@ -21,5 +21,7 @@ test('URL de nœud invalide : erreur explicite, puis déconnexion', async () => 
   assert.deepEqual(c.state, { status: Status.IDLE, error: null, info: null, url: null, networkId: 'testnet-10', mode: 'url', latencyMs: null, daaScore: null });
   await c.disconnect();
   assert.equal(seen.length, 3, 'déjà inactif : aucun nouvel événement');
-  assert.deepEqual(NETWORKS, [{ id: 'testnet-10', label: 'Testnet 10', defaultPort: 17210 }]);
+  await c.selectNetwork('mainnet');
+  assert.equal(c.state.networkId, 'mainnet');
+  assert.equal(c.state.status, Status.IDLE);
 });
