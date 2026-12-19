@@ -11,6 +11,7 @@ import type { PriceState } from '../wallet/price.ts';
 import type { WalletView } from '../wallet/wallet.ts';
 import { el as find, all, closest, text } from './dom.ts';
 import { bindSwipe } from './swipe.ts';
+import { bindWalletSwipe, cycle } from './wallet-swipe.ts';
 import type { ElementClass } from './dom.ts';
 
 /** Ligne d'un covenant à état : vault, limite, liste blanche, dead man switch. */
@@ -46,6 +47,15 @@ type ReceiveRef = { readonly address: string; readonly index: number };
 /** Ouverture d'une fiche : adresse lue sur la ligne cliquée (attribut data-lock). */
 type OpenRow = (address: string | undefined) => void;
 
+/** Wallet de l'appareil, pour passer de l'un à l'autre depuis la carte du solde. */
+export interface WalletCard {
+  readonly id: string;
+  readonly name: unknown;
+  readonly active: boolean;
+  /** Dernier solde lu pendant cette session (sompi), null si inconnu. */
+  readonly sompi: bigint | null;
+}
+
 export interface Shell {
   settingsHost: HTMLElement;
   showView(id: string | undefined): void;
@@ -55,6 +65,8 @@ export interface Shell {
   setLocks(rows: readonly CovenantRow[], fmt: { unit: string; now: number; format: (v: bigint) => string; when: (ms: number) => string }): void;
   setReceive(receive: ReceiveRef | null | undefined): void;
   setAddressSummary(text: string): void;
+  /** Le solde du wallet actif vient d'être relu (ou ne peut pas l'être). */
+  walletReady(): void;
   update(state: ConnectionState): void;
 }
 
@@ -85,7 +97,7 @@ const VIEWS = [
   { id: 'settings', label: 'Réglages', icon: ICONS.settings },
 ];
 
-export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreateWallet, onImportWallet, onReceive, onSend, onRefreshBalance, onOpenAddresses, onNewTimeLock, onOpenLock, onNewVault, onOpenVault, onNewLimit, onOpenLimit, onNewWhitelist, onOpenWhitelist, onNewDeadman, onOpenDeadman, onOpenWallets, balanceHidden = false, onBalanceHiddenChange }: {
+export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreateWallet, onImportWallet, onReceive, onSend, onRefreshBalance, onOpenAddresses, onNewTimeLock, onOpenLock, onNewVault, onOpenVault, onNewLimit, onOpenLimit, onNewWhitelist, onOpenWhitelist, onNewDeadman, onOpenDeadman, onOpenWallets, getWallets = () => [], onSwitchWallet, balanceHidden = false, onBalanceHiddenChange }: {
   onOpenNode: () => void;
   onConnect: () => void;
   onCreateWallet: () => void;
@@ -98,6 +110,8 @@ export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreate
   /** Appelé quand l'utilisateur masque ou affiche le solde (double-clic). */
   onBalanceHiddenChange?: (hidden: boolean) => void;
   onOpenAddresses?: () => void;
+  getWallets?: () => readonly WalletCard[];
+  onSwitchWallet?: (id: string) => void;
   onNewTimeLock?: () => void;
   onOpenLock?: OpenRow;
   onNewVault?: () => void;
@@ -126,9 +140,10 @@ export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreate
       <main class="home">
         <!-- Accueil -->
         <section class="view" data-view="home" data-active="true" aria-label="Accueil">
+          <div class="wallet-stack" id="wallet-stack">
           <section class="balance-card" aria-label="Solde">
             <div class="balance-top">
-              <div class="balance-label">Solde disponible</div>
+              <div class="balance-label" id="balance-label">Solde disponible</div>
               <img class="kaspa-mark" src="${kaspaMarkUrl}" alt="" aria-hidden="true" width="44" height="44" />
             </div>
             <div class="balance" id="balance" data-stale="false" role="button" tabindex="0" aria-pressed="false" title="Double-cliquez (ou touchez deux fois) pour masquer le solde"><span class="amount" id="balance-amount">—</span> <span class="unit" id="balance-unit">KAS</span></div>
@@ -142,6 +157,8 @@ export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreate
               <button class="link-btn" id="balance-refresh" hidden>Actualiser</button>
             </div>
           </section>
+          <div class="wallet-dots" id="wallet-dots" aria-hidden="true" hidden></div>
+          </div>
 
           <div class="banner" id="offline-banner" hidden>
             <div>
@@ -331,7 +348,7 @@ export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreate
     const measureReal = hidden && amountText !== '—' && shown !== amountText;
     if (measureReal) amountEl.textContent = amountText;
     try {
-      fitCurrent();
+      fitText(balanceEl);
     } finally {
       if (measureReal) {
         amountEl.textContent = shown;
@@ -340,7 +357,7 @@ export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreate
       }
     }
   }
-  function fitCurrent(): void {
+  function fitText(balanceEl: HTMLElement): void {
     delete balanceEl.dataset.fit;
     balanceEl.style.removeProperty('--balance-fit');
     const avail = balanceEl.clientWidth;
@@ -365,6 +382,57 @@ export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreate
   // L'animation du montant ne doit pas se rejouer à chaque retour sur l'accueil.
   amountEl.addEventListener('animationend', () => amountEl.classList.remove('bump'));
 
+  // Glissement vertical sur la carte : wallet suivant ou précédent.
+  const stack = $('#wallet-stack');
+  /** Copie inerte de la carte du solde, superposée à la vraie. */
+  function copyCard(): HTMLElement {
+    const copy = find(stack, '.balance-card', HTMLElement).cloneNode(true);
+    if (!(copy instanceof HTMLElement)) throw new TypeError('Carte du solde introuvable.');
+    copy.classList.add('card-copy');
+    copy.setAttribute('aria-hidden', 'true');
+    all(copy, '[id]', HTMLElement).forEach((x) => { x.dataset.part = x.id; x.removeAttribute('id'); });
+    stack.append(copy);
+    return copy;
+  }
+  const neighbourWallet = (step: -1 | 1): WalletCard => {
+    const list = getWallets();
+    return list[cycle(list.findIndex((w) => w.active), step, list.length)];
+  };
+  const cards = bindWalletSwipe(stack, find(stack, '.balance-card', HTMLElement), {
+    enabled: () => getWallets().length > 1,
+    ghost: copyCard,
+    preview: (step) => {
+      const w = neighbourWallet(step);
+      const copy = copyCard();
+      const part = (id: string) => find(copy, `[data-part="${id}"]`, HTMLElement);
+      part('balance-label').textContent = text(w.name);
+      part('balance-amount').textContent = w.sompi == null ? '—' : hidden ? MASK : formatKas(w.sompi);
+      const usd = fiatText(w.sompi);
+      part('balance-usd').textContent = usd;
+      if (usd) part('balance-usd').hidden = false;
+      // Solde inconnu : la ligne garde sa place, pour que la hauteur de la carte ne change pas.
+      part('balance-usd').style.visibility = usd ? '' : 'hidden';
+      if (connected) part('balance-status-text').textContent = w.sompi == null ? 'Lecture du solde…' : 'Dernier solde connu';
+      part('balance-refresh').hidden = true;
+      fitText(part('balance'));
+      return copy;
+    },
+    onStep: (step) => onSwitchWallet?.(neighbourWallet(step).id),
+  });
+  let connected = false;
+  /** Repères à droite de la carte : nombre de wallets et position (chiffres au-delà de 8). */
+  function renderWalletDots(): void {
+    const list = getWallets();
+    const at = list.findIndex((w) => w.active);
+    const many = list.length > 1;
+    const dots = $('#wallet-dots');
+    stack.toggleAttribute('data-many', many);
+    dots.hidden = !many;
+    dots.innerHTML = list.length > 8 ? `<span>${at + 1}/${list.length}</span>`
+      : list.map((_, i) => `<i ${i === at ? 'data-on' : ''}></i>`).join('');
+    $('#balance-label').textContent = many && at >= 0 ? text(list[at].name) : 'Solde disponible';
+  }
+
   // Solde masqué : double-clic (ou Entrée / Espace au clavier) sur le montant pour basculer.
   // Seul l'affichage change ; la préférence est enregistrée par l'appelant.
   function renderAmount(): void {
@@ -374,7 +442,7 @@ export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreate
       // Changement de solde : apparition douce du nouveau montant.
       amountEl.classList.remove('bump');
       void amountEl.offsetWidth;
-      if (txt !== '—') amountEl.classList.add('bump');
+      if (txt !== '—' && !cards.covering()) amountEl.classList.add('bump');
     }
     balanceEl.dataset.hidden = String(hidden);
     balanceEl.setAttribute('aria-pressed', String(hidden));
@@ -422,6 +490,15 @@ export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreate
 
   // Équivalent en dollars : recalculé à chaque changement de solde ou de cours.
   const fiat: { sompi: bigint | null; networkId: string | null; price: PriceState | null } = { sompi: null, networkId: null, price: null };
+  /** Équivalent en dollars d'un solde, ou '' s'il n'est pas connu. */
+  function fiatText(sompi: bigint | null): string {
+    const usd = fiat.price?.usd ?? null;
+    const testnet = fiat.networkId?.startsWith('testnet');
+    if (sompi == null || (usd == null && !testnet)) return '';
+    // usd est connu hors testnet ; formatUsd(null) et formatUsd(0) donnent le même texte.
+    return testnet ? 'Les TKAS de testnet n’ont pas de valeur'
+      : hidden ? `≈ ${MASK}` : `≈ ${formatUsd(sompiToUsd(sompi, usd) ?? 0)}`;
+  }
   function renderFiat(): void {
     const line = $('#balance-usd');
     const priceLine = $('#kas-price');
@@ -437,25 +514,25 @@ export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreate
         + (stale ? ` · cours de ${at.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}` : '');
       priceLine.title = `Cours indicatif (${String(price.source)}), mis à jour à ${at.toLocaleTimeString('fr-FR')}`;
     }
-    const testnet = fiat.networkId?.startsWith('testnet');
-    if (fiat.sompi == null || (usd == null && !testnet)) { line.hidden = true; return; }
-    line.hidden = false;
-    // usd est connu hors testnet ; formatUsd(null) et formatUsd(0) donnent le même texte.
-    line.textContent = testnet ? 'Les TKAS de testnet n’ont pas de valeur'
-      : hidden ? `≈ ${MASK}` : `≈ ${formatUsd(sompiToUsd(fiat.sompi, usd) ?? 0)}`;
-    line.dataset.test = String(!!testnet);
+    const value = fiatText(fiat.sompi);
+    line.hidden = !value;
+    if (!value) return;
+    line.textContent = value;
+    line.dataset.test = String(!!fiat.networkId?.startsWith('testnet'));
   }
 
   return {
     /** Conteneur de la vue Réglages (rempli par le menu). */
     settingsHost: $('#settings-host'),
     showView,
+    walletReady: () => cards.ready(),
     setPrice(p: PriceState | null | undefined) {
       fiat.price = p?.usd != null ? p : null;
       renderFiat();
     },
     setBalance(b: BalanceState, networkId: string) {
       fiat.sompi = b.sompi ?? null;
+      connected = b.status !== BalanceStatus.OFFLINE && b.status !== BalanceStatus.NONE;
       fiat.networkId = networkId;
       renderFiat();
       $('#balance-unit').textContent = unitFor(networkId);
@@ -488,6 +565,7 @@ export function renderShell(root: HTMLElement, { onOpenNode, onConnect, onCreate
     setWallet(wallet: WalletView | null, receive: ReceiveRef | null) {
       const address = receive?.address ?? null;
       $('#wallet-banner').hidden = !!wallet;
+      renderWalletDots();
       button('#receive-btn').disabled = !wallet;
       button('#send-btn').disabled = !wallet;
       $('#send-btn').title = wallet ? '' : "Disponible après création d'un wallet";

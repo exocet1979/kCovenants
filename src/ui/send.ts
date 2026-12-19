@@ -17,7 +17,8 @@ export type ReviewedSend = PreparedSend & { tier: FeeTier };
 interface SendContext {
   book: SendBook;
   networkId: string;
-  balance: bigint;
+  /** Solde disponible, null s'il n'est pas encore lu (affiché « — », pas 0). */
+  balance: bigint | null;
 }
 
 /** Dernière saisie, conservée pour revenir en arrière. */
@@ -292,7 +293,7 @@ export function createSendScreen(root: HTMLElement, { connection, onSent }: {
   return {
     open({ book, networkId, balance }: { book: SendBook; networkId: string; balance: bigint | null | undefined }) {
       if (!el.hidden) return;
-      ctx = { book, networkId, balance: balance ?? 0n };
+      ctx = { book, networkId, balance: balance ?? null };
       form = null;
       el.hidden = false;
       renderForm();

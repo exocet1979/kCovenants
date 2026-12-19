@@ -26,7 +26,7 @@ import { createVaultUI, durationText, isStoredVault } from './ui/vault.ts';
 import { vaultState, daaToMs } from './covenants/vault.ts';
 import { networkTime } from './covenants/timelock.ts';
 import { formatKas, unitFor } from './wallet/balance.ts';
-import { BalanceTracker, BalanceEvent } from './wallet/balance.ts';
+import { BalanceTracker, BalanceEvent, BalanceStatus } from './wallet/balance.ts';
 import { PriceFeed, PriceEvent } from './wallet/price.ts';
 import { HistoryService, HistoryEvent } from './history/history.ts';
 import { recordSend } from './history/local.ts';
@@ -70,6 +70,10 @@ let address: string | null = null;   // adresse de réception n° 0 : identifian
 let book: AddressBook | null = null;      // carnet d'adresses HD du wallet sur le réseau courant
 let discovered: AddressBook | null = null; // carnet pour lequel la découverte a déjà été faite sur cette session
 
+/** Derniers soldes lus, par réseau et wallet : en mémoire seulement, pour l'aperçu des cartes voisines. */
+const knownBalances = new Map<string, bigint>();
+const balanceKey = (id: string): string => `${settings.networkId}:${id}`;
+
 const shell = renderShell(app, {
   onOpenNode: () => nodeScreen.open(),
   balanceHidden: settings.hideBalance,
@@ -77,6 +81,10 @@ const shell = renderShell(app, {
   onConnect: () => connect(),
   onCreateWallet: () => walletFlow.open(),
   onOpenWallets: () => walletsScreen.open(),
+  getWallets: () => listWallets().map((w) => ({
+    id: w.id, name: w.name, active: w.active, sompi: knownBalances.get(balanceKey(w.id)) ?? null,
+  })),
+  onSwitchWallet: (id) => { wallet = setActiveWallet(id); enterWallet(); },
   onImportWallet: () => importFlow.open(),
   onReceive: () => { if (book) receive.open({ entry: book.currentReceive, networkId: settings.networkId }); },
   onNewTimeLock: () => {
@@ -128,7 +136,9 @@ const shell = renderShell(app, {
   onSend: () => {
     if (!book) return;
     if (!connection.isReady) { nodeScreen.open(); return; }
-    sendScreen.open({ book, networkId: settings.networkId, balance: balance.state.sompi });
+    // Juste après un changement de wallet, le solde est encore en lecture : dernier solde connu de CE wallet.
+    const known = wallet ? knownBalances.get(balanceKey(wallet.id)) : null;
+    sendScreen.open({ book, networkId: settings.networkId, balance: balance.state.sompi ?? known });
   },
   onRefreshBalance: () => balance.refresh(),
 });
@@ -415,6 +425,8 @@ async function refreshWallet(): Promise<void> {
   address = null;
   lastSompi = null;
   shell.setWallet(wallet, null);
+  // Le solde du wallet précédent ne doit pas rester sous le nom du nouveau.
+  if (wallet) shell.setBalance({ status: BalanceStatus.LOADING, byAddress: new Map() }, settings.networkId);
   const next = wallet ? await new AddressBook(wallet, settings.networkId).init() : null;
   if (seq !== walletSeq) return; // un autre changement a eu lieu entre-temps
   book = next;
@@ -424,6 +436,7 @@ async function refreshWallet(): Promise<void> {
   shell.setWallet(wallet, book ? book.currentReceive : null);
   menu.setWallet(wallet, listWallets().length);
   await onBookChange();
+  if (seq === walletSeq) shell.walletReady();
   refreshLocks();
   if (connection.isReady) discover();
 }
@@ -490,6 +503,7 @@ balance.addEventListener('change', (e) => {
   const s = e.detail.sompi;
   if (s != null && lastSompi != null && s !== lastSompi) history.refreshSoon();
   if (s != null) lastSompi = s;
+  if (s != null && wallet && book && e.detail.status === BalanceStatus.OK) knownBalances.set(balanceKey(wallet.id), s);
 });
 
 function connect(): void {
@@ -498,7 +512,8 @@ function connect(): void {
   connection.connect({ networkId: settings.networkId, mode: settings.mode, url: settings.url });
 }
 
-balance.addEventListener('change', (e) => { if (e instanceof BalanceEvent) shell.setBalance(e.detail, settings.networkId); });
+// Sans carnet (changement de wallet en cours), une lecture tardive concerne l'ancien wallet : ignorée.
+balance.addEventListener('change', (e) => { if (e instanceof BalanceEvent && (book || !wallet)) shell.setBalance(e.detail, settings.networkId); });
 
 // Cours du KAS en dollars (affichage seulement).
 const price = new PriceFeed();

@@ -3,7 +3,7 @@
 // Le défilement vertical reste prioritaire.
 
 /** Bande laissée de chaque côté au geste « page précédente / suivante » de Safari. */
-const EDGE_PX = 24;
+export const EDGE_PX = 24;
 /** Déplacement à partir duquel le sens du geste est décidé. */
 const SLOP_PX = 10;
 

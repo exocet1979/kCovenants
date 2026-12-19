@@ -493,11 +493,20 @@ label.checks.single { margin-top: 12px; }
 
 /* 6. Écrans --------------------------------------------------------------------- */
 
-/* Carte de solde (héros) */
+/* Carte de solde (héros), dans la pile des wallets : la pile porte l'ombre et coupe ce qui dépasse. */
+.wallet-stack { position: relative; display: grid; overflow: hidden; border-radius: var(--r-hero); box-shadow: var(--e3); }
+.wallet-stack[data-many] { touch-action: pinch-zoom; } /* glissement vertical : changement de wallet (ui/wallet-swipe.ts) */
+.wallet-stack > .card-copy { position: absolute; inset: 0; pointer-events: none; will-change: translate; }
+.wallet-dots {
+  position: absolute; right: 9px; top: 50%; transform: translateY(-50%); z-index: 1; pointer-events: none;
+  display: flex; flex-direction: column; gap: 5px; color: var(--on-hero); font: var(--label-m); font-size: 11px;
+}
+.wallet-dots[hidden] { display: none; }
+.wallet-dots i { width: 5px; height: 5px; border-radius: 3px; background: currentColor; opacity: 0.3; transition: height var(--d-med) var(--ease-out), opacity var(--d-med) linear; }
+.wallet-dots i[data-on] { height: 14px; opacity: 0.85; }
 .balance-card {
   position: relative; overflow: hidden; padding: 26px 22px 22px; border-radius: var(--r-hero);
   background: linear-gradient(150deg, var(--hero-from) 0%, var(--hero-to) 100%); color: var(--on-hero);
-  box-shadow: var(--e3);
 }
 .balance-card::before, .balance-card::after {
   content: ""; position: absolute; border-radius: 50%; pointer-events: none;
@@ -506,6 +515,7 @@ label.checks.single { margin-top: 12px; }
 .balance-card::after { width: 180px; height: 180px; left: -70px; bottom: -110px; background: radial-gradient(circle, rgba(255, 255, 255, 0.22), transparent 70%); }
 .balance-top { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .kaspa-mark { display: block; width: 44px; height: 44px; border-radius: 50%; background: #fff; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12); }
+.wallet-stack[data-many] .balance-label { text-transform: none; letter-spacing: 0.02em; font-size: 14px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .balance-label { font: var(--label-m); letter-spacing: 0.12em; text-transform: uppercase; opacity: 0.8; }
 .balance { position: relative; margin-top: 18px; font: var(--display-l); letter-spacing: -0.035em; font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* Taille ajustée par shell.js (--balance-fit) pour que montant + unité tiennent sur une ligne. */
