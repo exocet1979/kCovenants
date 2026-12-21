@@ -12,6 +12,7 @@
 // s'il avait été tapé. Rien ici n'est journalisé.
 
 import { parseJson, prop, isRecord, entriesOf } from '../util/json.ts';
+import { isNativeApp } from '../platform.ts';
 
 const KEY = 'kc.biometric.v1';
 const CONTEXT = 'kcovenants/biometric/v1/';
@@ -128,6 +129,8 @@ export function biometricName(userAgent: string = navigator.userAgent): string {
 
 /** Raison pour laquelle la biométrie est indisponible ici, ou null si elle peut être proposée. */
 export async function biometricUnavailable(): Promise<string | null> {
+  // Une clé d'accès est liée au domaine du site : l'app iOS, servie depuis capacitor://localhost, ne peut pas s'en servir.
+  if (isNativeApp()) return 'Pas encore disponible dans l’app iOS : le mot de passe reste nécessaire.';
   if (!globalThis.isSecureContext || typeof PublicKeyCredential === 'undefined') {
     return 'Ce navigateur ne propose pas les clés d’accès sur cette page.';
   }

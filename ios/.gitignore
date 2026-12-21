@@ -1,0 +1,16 @@
+App/build
+App/Pods
+App/output
+App/App/public
+DerivedData
+xcuserdata
+
+# Cordova plugins for Capacitor
+capacitor-cordova-ios-plugins
+
+# Lien vers node_modules/@capacitor/ios, recréé par « npx cap sync ios »
+App/CapApp-SPM/symlinks
+
+# Generated Config files
+App/App/capacitor.config.json
+App/App/config.xml

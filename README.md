@@ -389,6 +389,20 @@ Les transitions interdites ont toutes été refusées par le réseau :
 - destination hors liste blanche ;
 - budget insuffisant.
 
+## App iOS (Capacitor)
+
+Le même code web est emballé dans une app iOS par [Capacitor](https://capacitorjs.com) 9.2.0 (`capacitor.config.json`, dossier `ios/`). L'app charge les fichiers de `dist` depuis l'appareil, sans serveur. Aucun module Capacitor n'est importé par le code web : `src/platform.ts` détecte l'app par le pont natif (`window.Capacitor`).
+
+- **Face ID** : une clé d'accès (WebAuthn) est liée au domaine du site et ne fonctionne pas depuis `capacitor://localhost`. Dans l'app, la signature par Face ID et le verrouillage à l'ouverture ne sont donc pas proposés pour l'instant ; le mot de passe reste nécessaire.
+- **Caméra** : `NSCameraUsageDescription` (Info.plist) pour lire les QR codes.
+- **Mode Isolement** : comme Safari, l'app doit être exclue du Mode Isolement pour que WebAssembly fonctionne.
+
+GitHub Actions (`.github/workflows/ios.yml`, sur un Mac de GitHub) :
+1. à chaque push sur `main` ou `capacitor-ios` : `npm test`, compilation pour le simulateur, puis lancement de l'app sur un simulateur iPhone avec un autotest (`src/selftest.ts`, présent seulement dans ce build) : WebCrypto, SDK Kaspa, compilateur Silverscript, connexion à un nœud testnet. Le journal et une capture sont joints au run ;
+2. à la demande (*Run workflow*, case « TestFlight ») : archive signée et envoi sur TestFlight. Il faut un compte Apple Developer, l'app créée dans App Store Connect avec l'identifiant `io.github.exocet1979.kcovenants`, et quatre secrets du dépôt : `APPLE_TEAM_ID`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` (clé API App Store Connect, contenu du fichier `.p8`). La signature est gérée automatiquement par Xcode avec cette clé.
+
+En local (Mac) : `npm run ios:sync`, puis ouvrir `ios/App/App.xcodeproj` dans Xcode.
+
 ## En ligne
 
 - Application : https://k-covenants.vercel.app (Vercel, redéployée à chaque push sur `main`)

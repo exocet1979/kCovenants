@@ -1,0 +1,9 @@
+{
+  "appId": "io.github.exocet1979.kcovenants",
+  "appName": "kCovenants",
+  "webDir": "dist",
+  "ios": {
+    "contentInset": "never",
+    "limitsNavigationsToAppBoundDomains": false
+  }
+}

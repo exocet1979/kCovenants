@@ -12,14 +12,18 @@
     "check:strict": "node tools/check-ts-strict.mjs tsconfig.json tests/tsconfig.json",
     "test:unit": "node --import ./tests/setup/register.mjs --test \"tests/**/*.test.ts\"",
     "test:kcc": "node tools/kcc-conformance.mjs",
-    "test": "npm run typecheck && npm run check:strict && npm run test:unit && npm run test:kcc && npm run build"
+    "test": "npm run typecheck && npm run check:strict && npm run test:unit && npm run test:kcc && npm run build",
+    "ios:sync": "npm run build && cap sync ios"
   },
   "devDependencies": {
+    "@capacitor/cli": "9.2.0",
+    "@capacitor/ios": "9.2.0",
     "@types/node": "^24.19.5",
     "typescript": "^5.9.3",
     "vite": "^8.4.2"
   },
   "dependencies": {
+    "@capacitor/core": "9.2.0",
     "jsqr": "1.4.0"
   }
 }

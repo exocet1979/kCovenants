@@ -553,4 +553,7 @@ refreshWallet();
 if (settings.autoConnect) connect();
 
 // Pour le débogage en console uniquement (aucune donnée sensible exposée ici).
+// Build d'autotest de l'app iOS seulement (GitHub Actions) : absent du site et de l'app distribuée.
+if (import.meta.env.VITE_KC_SELFTEST === '1') void import('./selftest.ts').then((m) => m.runSelfTest());
+
 if (import.meta.env.DEV) window.__kc = { connection, balance, history, importFlow, Status, get book() { return book; } };
