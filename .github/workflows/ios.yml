@@ -80,6 +80,15 @@ jobs:
       - run: npm ci
       - name: Build web et projet iOS (sans autotest)
         run: npm run build && npx cap sync ios
+      # Archive sans signature : signer dès l'archive exigerait un certificat de développement et un iPhone déjà
+      # enregistré dans le compte. L'export signe ensuite l'app avec le certificat de distribution géré par Apple.
+      - name: Archive
+        run: |
+          set -o pipefail
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/kCovenants.xcarchive" \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" CODE_SIGNING_ALLOWED=NO archive | tail -n 30
+          ! grep -rl kc-selftest "$RUNNER_TEMP/kCovenants.xcarchive/Products"
       - name: Clé API App Store Connect
         env:
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
@@ -97,18 +106,13 @@ jobs:
             <key>signingStyle</key><string>automatic</string>
           </dict></plist>
           PLIST
-      - name: Archive signée et envoi sur TestFlight
+      - name: Signature et envoi sur TestFlight
         run: |
           set -o pipefail
-          AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
-            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
-          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
-            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/kCovenants.xcarchive" \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
-            "${AUTH[@]}" archive | tail -n 30
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/kCovenants.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/export" \
-            "${AUTH[@]}" | tail -n 30
+            -allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" | tail -n 40
       - if: always()
         name: Effacer la clé
         run: rm -f "$RUNNER_TEMP/AuthKey.p8"
