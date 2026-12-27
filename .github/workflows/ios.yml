@@ -15,10 +15,14 @@ on:
 permissions:
   contents: read
 
+# Apple exige le SDK iOS 27 à partir d'avril 2027. L'image « xcode-27 » contient plusieurs versions : celle-ci est fixée.
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+
 jobs:
   simulator:
     name: Simulateur et autotest
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -47,7 +51,7 @@ jobs:
           UDID=$(xcrun simctl list devices available -j | python3 -c '
           import json, sys
           d = json.load(sys.stdin)["devices"]
-          print(next(x["udid"] for k, v in sorted(d.items(), reverse=True) if "iOS" in k for x in v if x["name"].startswith("iPhone")))')
+          print(next(x["udid"] for k, v in sorted(d.items(), reverse=True) if "iOS" in k for x in v if x["name"].startswith("iPhone 1")))')
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID" -b > /dev/null
           # Face ID simulé : un visage est enregistré, puis « reconnu » à chaque tour de la boucle d'attente.
@@ -76,7 +80,7 @@ jobs:
     name: TestFlight
     if: github.event_name == 'workflow_dispatch' && inputs.testflight
     needs: simulator
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 45
     env:
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
