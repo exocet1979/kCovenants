@@ -30,14 +30,18 @@ jobs:
       - name: Tests (types, unitaires, KCC, build)
         run: npm test
       - name: Build web d'autotest et projet iOS
-        run: VITE_KC_SELFTEST=1 npm run build && npx cap sync ios
+        # Journaux du pont réactivés ici seulement : l'autotest écrit ses résultats dans la console.
+        run: |
+          VITE_KC_SELFTEST=1 npm run build && npx cap sync ios
+          sed -i '' 's/"loggingBehavior": "none"/"loggingBehavior": "debug"/' ios/App/App/capacitor.config.json
+          grep -q '"loggingBehavior": "debug"' ios/App/App/capacitor.config.json
       - name: Compilation pour le simulateur
         run: |
           set -o pipefail
           xcodebuild -version
           xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tail -n 30
+            -derivedDataPath build CODE_SIGN_IDENTITY=- build | tail -n 30
       - name: Lancement de l'app et autotest
         run: |
           UDID=$(xcrun simctl list devices available -j | python3 -c '
@@ -46,9 +50,15 @@ jobs:
           print(next(x["udid"] for k, v in sorted(d.items(), reverse=True) if "iOS" in k for x in v if x["name"].startswith("iPhone")))')
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID" -b > /dev/null
+          # Face ID simulé : un visage est enregistré, puis « reconnu » à chaque tour de la boucle d'attente.
+          xcrun simctl spawn "$UDID" notifyutil -s com.apple.BiometricKit.enrollmentChanged 1
+          xcrun simctl spawn "$UDID" notifyutil -p com.apple.BiometricKit.enrollmentChanged
           xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/App.app
           SIMCTL_CHILD_NSUnbufferedIO=YES xcrun simctl launch --console-pty "$UDID" io.github.exocet1979.kcovenants > app.log 2>&1 &
-          for i in $(seq 1 120); do grep -q '\[kc-selftest\] end' app.log && break; sleep 2; done
+          for i in $(seq 1 120); do grep -q '\[kc-selftest\] end' app.log && break
+            xcrun simctl spawn "$UDID" notifyutil -p com.apple.BiometricKit_Sim.pearl.match || true
+            [ "$i" = 15 ] && xcrun simctl io "$UDID" screenshot simulateur-30s.png
+            sleep 2; done
           xcrun simctl io "$UDID" screenshot simulateur.png
           echo "--- autotest"; grep 'kc-selftest' app.log || true
           grep -q '\[kc-selftest\] end' app.log && ! grep -q '\[kc-selftest\] FAIL' app.log
@@ -59,6 +69,7 @@ jobs:
           path: |
             app.log
             simulateur.png
+            simulateur-30s.png
           if-no-files-found: ignore
 
   testflight:

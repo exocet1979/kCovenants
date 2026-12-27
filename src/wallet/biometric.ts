@@ -1,10 +1,14 @@
-// Déverrouillage par Face ID / biométrie : une clé d'accès (passkey) protège le mot de passe du wallet.
+// Déverrouillage par Face ID / biométrie : un secret gardé par l'appareil protège le mot de passe du wallet.
+//
+// Sur le web, ce secret vient d'une clé d'accès (passkey). Dans l'app iOS, où les clés d'accès ne fonctionnent pas,
+// c'est un secret aléatoire gardé dans le trousseau de l'iPhone (ios/App/App/KCBiometricPlugin.swift), que le système
+// ne livre qu'après Face ID / Touch ID. Tout le reste est identique.
 //
 // La biométrie n'est pas un simple « oui / non » : l'extension WebAuthn PRF fait calculer par l'authentificateur
 // de l'appareil un secret de 32 octets, donné seulement après vérification de l'utilisateur. Sans ce secret, le
 // mot de passe enregistré est indéchiffrable.
 //
-//   secret  = PRF(clé d'accès, sel aléatoire 32 o)                  (jamais stocké)
+//   secret  = PRF(clé d'accès, sel aléatoire 32 o)                  (jamais stocké ; app iOS : trousseau)
 //   clé     = HKDF-SHA256(secret, sel, contexte + id du wallet)     (non extractible, jamais stockée)
 //   chiffre = AES-256-GCM(clé, IV aléatoire 12 o, mot de passe)     (seul élément stocké, clé kc.biometric.v1)
 //
@@ -12,7 +16,7 @@
 // s'il avait été tapé. Rien ici n'est journalisé.
 
 import { parseJson, prop, isRecord, entriesOf } from '../util/json.ts';
-import { isNativeApp } from '../platform.ts';
+import { callNative, isNativeApp } from '../platform.ts';
 
 const KEY = 'kc.biometric.v1';
 const CONTEXT = 'kcovenants/biometric/v1/';
@@ -24,7 +28,7 @@ const toB64 = (u8: Uint8Array): string => btoa(String.fromCharCode(...u8));
 const fromB64 = (s: string): Bytes => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 const random = (n: number): Bytes => crypto.getRandomValues(new Uint8Array(n));
 
-/** Enregistrement stocké : identifiant public de la clé d'accès, sel, et mot de passe chiffré. */
+/** Enregistrement stocké : identifiant public de la clé d'accès (ou du secret du trousseau), sel, et mot de passe chiffré. */
 export interface BiometricRecord { v: 1; credentialId: string; salt: string; iv: string; ct: string }
 
 export type BiometricErrorCode = 'cancelled' | 'unsupported' | 'stale';
@@ -112,10 +116,69 @@ export function saveBiometric(walletId: string, record: BiometricRecord): void {
   writeAll(all);
 }
 
-/** Efface le mot de passe chiffré. La clé d'accès restée dans l'appareil ne protège alors plus rien. */
+/** Efface le mot de passe chiffré, et le secret du trousseau dans l'app. Une clé d'accès restée dans l'appareil ne protège alors plus rien. */
 export function removeBiometric(walletId: string): void {
   const all = readAll();
-  if (all.delete(walletId)) writeAll(all);
+  const record = all.get(walletId);
+  if (!record) return;
+  all.delete(walletId);
+  writeAll(all);
+  discardCredential(record.credentialId);
+}
+
+/** Efface du trousseau un secret devenu inutile (app iOS). Sans effet sur le web, où seul l'utilisateur supprime une clé d'accès. */
+export function discardCredential(credentialId: string): void {
+  // Un échec est sans conséquence : sans le mot de passe chiffré, ce secret ne protège plus rien.
+  if (isNativeApp()) callNative(PLUGIN, 'discard', { id: credentialId }).catch(() => {});
+}
+
+// --- Trousseau de l'iPhone (app iOS) --------------------------------------------------------
+
+const PLUGIN = 'KCBiometric';
+
+async function nativeUnavailable(): Promise<string | null> {
+  try {
+    const status = await callNative(PLUGIN, 'status');
+    if (prop(status, 'available') === true) return null;
+    switch (prop(status, 'reason')) {
+      case 'notEnrolled': return 'Aucun déverrouillage biométrique n’est configuré sur cet appareil.';
+      case 'lockout': return 'Biométrie bloquée après trop d’essais : déverrouillez l’iPhone avec son code, puis réessayez.';
+      default: return 'Biométrie indisponible. Vérifiez qu’elle est autorisée pour kCovenants dans les Réglages de l’iPhone.';
+    }
+  } catch {
+    return 'Cette version de l’app ne permet pas d’utiliser la biométrie.';
+  }
+}
+
+function toNativeError(ex: unknown): BiometricError {
+  if (ex instanceof BiometricError) return ex;
+  switch (prop(ex, 'code')) {
+    case 'cancelled':
+    case 'refused': return new BiometricError('cancelled', 'Vérification annulée ou refusée. Réessayez ou saisissez le mot de passe.');
+    // Secret effacé par iOS : visage ou empreinte modifié, ou code de l'iPhone retiré.
+    case 'notFound': return stale();
+    default: return new BiometricError('unsupported', 'Le trousseau de l’iPhone a refusé l’opération. Le mot de passe reste nécessaire.');
+  }
+}
+
+async function nativeCreate(): Promise<string> {
+  const id = toB64(random(16));
+  try {
+    await callNative(PLUGIN, 'create', { id });
+    return id;
+  } catch (ex) {
+    throw toNativeError(ex);
+  }
+}
+
+async function nativeSecret(credentialId: string): Promise<Bytes> {
+  try {
+    const secret = prop(await callNative(PLUGIN, 'read', { id: credentialId, prompt: 'Confirmer avec votre wallet Kaspa.' }), 'secret');
+    if (!isB64(secret, 32)) throw new BiometricError('unsupported', 'Réponse inattendue du trousseau de l’iPhone.');
+    return fromB64(secret);
+  } catch (ex) {
+    throw toNativeError(ex);
+  }
 }
 
 // --- WebAuthn -----------------------------------------------------------------------------
@@ -129,8 +192,7 @@ export function biometricName(userAgent: string = navigator.userAgent): string {
 
 /** Raison pour laquelle la biométrie est indisponible ici, ou null si elle peut être proposée. */
 export async function biometricUnavailable(): Promise<string | null> {
-  // Une clé d'accès est liée au domaine du site : l'app iOS, servie depuis capacitor://localhost, ne peut pas s'en servir.
-  if (isNativeApp()) return 'Pas encore disponible dans l’app iOS : le mot de passe reste nécessaire.';
+  if (isNativeApp()) return nativeUnavailable();
   if (!globalThis.isSecureContext || typeof PublicKeyCredential === 'undefined') {
     return 'Ce navigateur ne propose pas les clés d’accès sur cette page.';
   }
@@ -153,8 +215,9 @@ function toBiometricError(ex: unknown): BiometricError {
   return new BiometricError('unsupported', `La biométrie a échoué sur cet appareil (${typeof name === 'string' ? name : 'erreur inconnue'}).`);
 }
 
-/** Crée la clé d'accès sur l'appareil. À appeler depuis un clic. Renvoie son identifiant (public). */
-export async function createPasskey(label: string): Promise<string> {
+/** Crée la clé d'accès (ou le secret du trousseau) sur l'appareil. À appeler depuis un clic. Renvoie son identifiant (public). */
+export async function createCredential(label: string): Promise<string> {
+  if (isNativeApp()) return nativeCreate();
   try {
     const cred = await navigator.credentials.create({
       publicKey: {
@@ -199,10 +262,13 @@ async function prfSecret(credentialId: string, salt: Bytes): Promise<Bytes> {
   }
 }
 
-/** Seconde étape de l'activation : lit le secret PRF et chiffre le mot de passe (déjà vérifié par l'appelant). */
-export async function sealWithPasskey({ walletId, password, credentialId }: { walletId: string; password: string; credentialId: string }): Promise<BiometricRecord> {
+/** Demande la biométrie et renvoie le secret : trousseau dans l'app iOS, clé d'accès sur le web. */
+const readSecret = (credentialId: string, salt: Bytes): Promise<Bytes> => (isNativeApp() ? nativeSecret(credentialId) : prfSecret(credentialId, salt));
+
+/** Seconde étape de l'activation : lit le secret et chiffre le mot de passe (déjà vérifié par l'appelant). */
+export async function sealWithCredential({ walletId, password, credentialId }: { walletId: string; password: string; credentialId: string }): Promise<BiometricRecord> {
   const salt = random(32);
-  const secret = await prfSecret(credentialId, salt);
+  const secret = await readSecret(credentialId, salt);
   try {
     return await sealPassword({ password, secret, salt, credentialId, walletId });
   } finally {
@@ -214,7 +280,7 @@ export async function sealWithPasskey({ walletId, password, credentialId }: { wa
 export async function unlockPassword(walletId: string): Promise<string> {
   const record = biometricRecord(walletId);
   if (!record) throw stale();
-  const secret = await prfSecret(record.credentialId, fromB64(record.salt));
+  const secret = await readSecret(record.credentialId, fromB64(record.salt));
   try {
     return await openPassword(record, secret, walletId);
   } finally {

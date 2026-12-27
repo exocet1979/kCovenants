@@ -8,4 +8,12 @@ export function isNativeApp(g: unknown = globalThis): boolean {
   return isMethod(isNative) && isNative.call(cap) === true;
 }
 
-const isMethod = (v: unknown): v is (this: unknown) => unknown => typeof v === 'function';
+/** Appelle une méthode d'un plugin natif de l'app par le pont de Capacitor. Le résultat est à vérifier avant usage. */
+export async function callNative(plugin: string, method: string, options: Readonly<Record<string, string>> = {}): Promise<unknown> {
+  const cap = prop(globalThis, 'Capacitor');
+  const call = prop(cap, 'nativePromise');
+  if (!isMethod(call)) throw new Error('Pont natif absent.');
+  return await call.call(cap, plugin, method, options);
+}
+
+const isMethod = (v: unknown): v is (this: unknown, ...args: unknown[]) => unknown => typeof v === 'function';

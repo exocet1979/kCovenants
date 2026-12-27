@@ -11,11 +11,17 @@ import { NodeConnection, Status } from './node/connection.ts';
 import { compileProgram } from './covenants/program.ts';
 import { CONTRACT_SPECS } from './covenants/specs.ts';
 import { TIMELOCK_SOURCES } from './covenants/timelock.ts';
-import { biometricUnavailable } from './wallet/biometric.ts';
+import {
+  biometricUnavailable, createCredential, hasBiometric, removeBiometric, saveBiometric, sealWithCredential, unlockPassword,
+} from './wallet/biometric.ts';
 import { errorMessage } from './util/json.ts';
 
 const PUBKEY = '79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'; // point générateur de secp256k1
 const hexBytes = (h: string): number[] => (h.match(/../g) ?? []).map((b) => parseInt(b, 16));
+
+const within = <T>(ms: number, p: Promise<T>): Promise<T> => Promise.race([
+  p, new Promise<never>((_, reject) => { setTimeout(() => reject(new Error('sans réponse')), ms); }),
+]);
 
 export async function runSelfTest(): Promise<void> {
   const log = (m: string): void => console.log(`[kc-selftest] ${m}`);
@@ -48,6 +54,24 @@ export async function runSelfTest(): Promise<void> {
     if (s.status !== Status.CONNECTED && s.status !== Status.UNSYNCED) throw new Error(s.error ?? s.status);
     return `${s.info?.networkId ?? '?'} via ${s.url ?? 'resolver SDK'}`;
   });
-  await step('biometric', async () => `${await biometricUnavailable() ?? 'proposée'}`);
+  // Face ID simulé : le workflow envoie « visage reconnu » au simulateur tant que l'autotest dure.
+  await step('biometric', async () => {
+    const reason = await biometricUnavailable();
+    if (reason) throw new Error(reason);
+    const walletId = 'autotest';
+    const password = 'mot de passe jetable';
+    const credentialId = await createCredential('autotest');
+    saveBiometric(walletId, await within(60_000, sealWithCredential({ walletId, password, credentialId })));
+    if (await within(60_000, unlockPassword(walletId)) !== password) throw new Error('aller-retour différent');
+    const record = await sealWithCredential({ walletId, password, credentialId });
+    removeBiometric(walletId);
+    if (hasBiometric(walletId)) throw new Error('accès non supprimé');
+    // Même enregistrement, secret effacé du trousseau : doit être refusé.
+    saveBiometric(walletId, record);
+    const refused = await within(60_000, unlockPassword(walletId)).then(() => false, () => true);
+    removeBiometric(walletId);
+    if (!refused) throw new Error('secret encore lisible après suppression');
+    return 'trousseau : création, lecture, suppression';
+  });
   log('end');
 }

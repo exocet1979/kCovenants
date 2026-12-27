@@ -4,6 +4,7 @@
   "webDir": "dist",
   "ios": {
     "contentInset": "never",
+    "loggingBehavior": "none",
     "limitsNavigationsToAppBoundDomains": false
   }
 }

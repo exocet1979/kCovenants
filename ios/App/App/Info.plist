@@ -48,6 +48,8 @@
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>La caméra sert uniquement à lire le QR code d’une adresse Kaspa. Aucune image n’est enregistrée ni envoyée.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Face ID remplace la saisie du mot de passe pour signer et pour déverrouiller l’app, si vous l’activez.</string>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
 </dict>

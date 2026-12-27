@@ -1,8 +1,9 @@
 // Face ID / biométrie dans l'interface : bouton « Signer avec… » des écrans de confirmation, et activation (Réglages).
 import { checkPassword, loadWallet } from '../wallet/wallet.ts';
 import {
-  biometricName, biometricUnavailable, createPasskey, hasBiometric, removeBiometric, saveBiometric, sealWithPasskey, unlockPassword,
+  biometricName, biometricUnavailable, createCredential, discardCredential, hasBiometric, removeBiometric, saveBiometric, sealWithCredential, unlockPassword,
 } from '../wallet/biometric.ts';
+import { isNativeApp } from '../platform.ts';
 import { appLockEnabled, setAppLock } from '../wallet/app-lock.ts';
 import { confirmIdentity } from './app-lock.ts';
 import { control, el as find } from './dom.ts';
@@ -84,8 +85,15 @@ export function createBiometricSettings(host: HTMLElement): { refresh(): void } 
   const setup = find(host, '[data-bio-setup]', HTMLElement);
   // Change à chaque abandon ou changement de wallet : une étape asynchrone en retard ne fait alors plus rien.
   let run = 0;
+  let pending = ''; // clé créée par une activation pas encore terminée
 
-  const stop = () => { run++; setup.hidden = true; setup.innerHTML = ''; };
+  const stop = () => {
+    run++;
+    setup.hidden = true;
+    setup.innerHTML = '';
+    if (pending) discardCredential(pending);
+    pending = '';
+  };
 
   async function refresh(): Promise<void> {
     stop();
@@ -117,15 +125,19 @@ export function createBiometricSettings(host: HTMLElement): { refresh(): void } 
   }
 
   function start(walletId: string, label: string): void {
-    const mine = ++run;
+    stop();
+    const mine = run;
+    const native = isNativeApp();
     const active = () => mine === run && loadWallet()?.id === walletId;
     setup.hidden = false;
     setup.innerHTML = `
       <strong>Activer ${name} pour « ${escapeHtml(label)} »</strong>
-      <p>Le mot de passe du wallet sera gardé chiffré sur cet appareil. Seule une clé d’accès, débloquée par ${name}, pourra le déchiffrer.</p>
+      <p>Le mot de passe du wallet sera gardé chiffré sur cet appareil. Seule une clé ${native ? 'du trousseau de l’appareil' : 'd’accès'}, débloquée par ${name}, pourra le déchiffrer.</p>
       <ul class="rules">
-        <li>Si ${name} échoue, l’appareil peut accepter <strong>son code de déverrouillage</strong> à la place : quiconque connaît ce code pourrait alors signer.</li>
-        <li>La clé d’accès peut être synchronisée par votre compte (trousseau iCloud, par exemple) : protégez bien ce compte.</li>
+        ${native ? `<li>Le code de l’appareil <strong>ne remplace pas</strong> ${name} ici : en cas d’échec, seul le mot de passe du wallet fonctionne.</li>
+        <li>Toute personne dont le visage ou l’empreinte est enregistré sur cet appareil pourra signer.</li>
+        <li>La clé reste sur cet appareil, jamais dans iCloud. Si vous modifiez ${name} dans les réglages de l’appareil, il faudra le réactiver ici.</li>` : `<li>Si ${name} échoue, l’appareil peut accepter <strong>son code de déverrouillage</strong> à la place : quiconque connaît ce code pourrait alors signer.</li>
+        <li>La clé d’accès peut être synchronisée par votre compte (trousseau iCloud, par exemple) : protégez bien ce compte.</li>`}
         <li>Gardez votre mot de passe et votre phrase de récupération : ${name} ne les remplace pas.</li>
       </ul>
       <form class="form" data-bio-form autocomplete="off">
@@ -147,6 +159,7 @@ export function createBiometricSettings(host: HTMLElement): { refresh(): void } 
     pw.focus({ preventScroll: true });
 
     // Une étape par appui : les navigateurs n'acceptent une demande biométrique que juste après un geste.
+    // Dans l'app, créer la clé ne demande rien : cette étape s'enchaîne avec la confirmation.
     let password = '';
     let credentialId = '';
     form.addEventListener('submit', async (e) => {
@@ -165,17 +178,23 @@ export function createBiometricSettings(host: HTMLElement): { refresh(): void } 
           password = typed;
           pw.required = false;
           field.hidden = true;
-        } else if (!credentialId) {
-          const id = await createPasskey(label);
-          if (!active()) return;
-          credentialId = id;
         } else {
-          const record = await sealWithPasskey({ walletId, password, credentialId });
-          if (!active()) return;
-          saveBiometric(walletId, record);
-          password = '';
-          void refresh();
-          return;
+          const create = !credentialId;
+          if (create) {
+            const id = await createCredential(label);
+            if (!active()) { discardCredential(id); return; }
+            credentialId = id;
+            pending = id;
+          }
+          if (!create || native) {
+            const record = await sealWithCredential({ walletId, password, credentialId });
+            if (!active()) return;
+            saveBiometric(walletId, record);
+            pending = '';
+            password = '';
+            void refresh();
+            return;
+          }
         }
       } catch (ex) {
         if (!active()) return;
@@ -183,7 +202,7 @@ export function createBiometricSettings(host: HTMLElement): { refresh(): void } 
         err.textContent = errorMessage(ex);
       }
       btn.disabled = false;
-      btn.textContent = !password ? 'Continuer' : !credentialId ? 'Créer la clé d’accès' : `Confirmer avec ${name}`;
+      btn.textContent = !password ? 'Continuer' : !credentialId && !native ? 'Créer la clé d’accès' : `Confirmer avec ${name}`;
     });
   }
 
@@ -195,7 +214,9 @@ export function createBiometricSettings(host: HTMLElement): { refresh(): void } 
       start(wallet.id, String(wallet.name ?? 'Wallet'));
     } else {
       removeBiometric(wallet.id);
-      void refresh().then(() => { hint.textContent = 'Désactivé : le mot de passe chiffré est effacé. Vous pouvez aussi supprimer la clé d’accès « kCovenants » dans les mots de passe de l’appareil.'; });
+      void refresh().then(() => { hint.textContent = isNativeApp()
+        ? 'Désactivé : le mot de passe chiffré et sa clé sont effacés de cet appareil.'
+        : 'Désactivé : le mot de passe chiffré est effacé. Vous pouvez aussi supprimer la clé d’accès « kCovenants » dans les mots de passe de l’appareil.'; });
     }
   });
 

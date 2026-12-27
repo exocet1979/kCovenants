@@ -393,7 +393,8 @@ Les transitions interdites ont toutes été refusées par le réseau :
 
 Le même code web est emballé dans une app iOS par [Capacitor](https://capacitorjs.com) 9.2.0 (`capacitor.config.json`, dossier `ios/`). L'app charge les fichiers de `dist` depuis l'appareil, sans serveur. Aucun module Capacitor n'est importé par le code web : `src/platform.ts` détecte l'app par le pont natif (`window.Capacitor`).
 
-- **Face ID** : une clé d'accès (WebAuthn) est liée au domaine du site et ne fonctionne pas depuis `capacitor://localhost`. Dans l'app, la signature par Face ID et le verrouillage à l'ouverture ne sont donc pas proposés pour l'instant ; le mot de passe reste nécessaire.
+- **Face ID** : une clé d'accès (WebAuthn) est liée au domaine du site et ne fonctionne pas depuis `capacitor://localhost`. L'app utilise donc le trousseau de l'iPhone (`ios/App/App/KCBiometricPlugin.swift`) : un secret aléatoire de 32 octets par wallet, qu'iOS ne livre qu'après Face ID / Touch ID, déchiffre le mot de passe gardé chiffré par le code web. Pas de repli sur le code de l'iPhone, pas de synchronisation iCloud ni de sauvegarde, et secret perdu si un visage ou une empreinte est ajouté ou retiré (il faut alors réactiver Face ID avec le mot de passe).
+- **Journaux** : `loggingBehavior: none`, car le pont de Capacitor écrirait sinon les réponses natives dans la console d'un build de développement. Seul l'autotest du simulateur le réactive, avec des données jetables.
 - **Caméra** : `NSCameraUsageDescription` (Info.plist) pour lire les QR codes.
 - **Mode Isolement** : comme Safari, l'app doit être exclue du Mode Isolement pour que WebAssembly fonctionne.
 
